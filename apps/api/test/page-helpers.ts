@@ -1,5 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
+import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { expect } from 'vitest';
 
 /** Inserts a tiny photo row owned by `ownerId` straight into `photos` and returns its id. */
 export async function insertPhoto(app: INestApplication, ownerId: string): Promise<string> {
@@ -64,4 +66,43 @@ export function validPage(ids: { photoId: string; labRoomId: string }) {
       EMERGENCY_STOP: { kind: 'NOT_APPLICABLE' },
     },
   };
+}
+
+/** A page that an admin has approved: its first revision's id and its public address. */
+export interface PublishedPage {
+  revisionId: string;
+  instrumentId: string;
+  slug: string;
+  photoId: string;
+}
+
+/**
+ * Publishes `validPage` (with `overrides`) for `author` through the real routes: the author
+ * submits it with a photo of their own, and `adminCookie`'s admin approves version 1 (S05.1).
+ */
+export async function publishPage(
+  app: INestApplication,
+  author: { id: string; cookie: string },
+  adminCookie: string,
+  overrides: Record<string, unknown> = {},
+): Promise<PublishedPage> {
+  const photoId = await insertPhoto(app, author.id);
+  const labRoomId = await firstLabRoomId(app);
+  const submitted = await request(app.getHttpServer())
+    .post('/api/submissions')
+    .set('Cookie', author.cookie)
+    .send({ ...validPage({ photoId, labRoomId }), ...overrides });
+  expect(submitted.status).toBe(201);
+  const revisionId = (submitted.body as { id: string }).id;
+  const approved = await request(app.getHttpServer())
+    .post(`/api/admin/submissions/${revisionId}/approve`)
+    .set('Cookie', adminCookie)
+    .send({ version: 1 });
+  expect(approved.status).toBe(200);
+  const rows: { id: string; slug: string }[] = await app
+    .get(DataSource)
+    .query('SELECT i.id, i.slug FROM instruments i WHERE i.published_revision_id = $1', [
+      revisionId,
+    ]);
+  return { revisionId, instrumentId: rows[0]!.id, slug: rows[0]!.slug, photoId };
 }

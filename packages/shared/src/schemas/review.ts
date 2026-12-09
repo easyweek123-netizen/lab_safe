@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { SafetyPageDisplay } from './instruments';
-import { RevisionKind, RevisionStatus } from './submissions';
+import { PublishedSafetyPage, SafetyPageDisplay } from './instruments';
+import { DeletionRequestStatus, RevisionKind, RevisionStatus } from './submissions';
 
 // The admin's review (S04.1 API contract). No email anywhere: the submitter is `{ id, name }`.
 
@@ -10,18 +10,27 @@ export const ReviewSubmitter = z.object({
 });
 export type ReviewSubmitter = z.infer<typeof ReviewSubmitter>;
 
-/** One row of "Pages to review"; holds no page content. */
+/** What a row of "Pages to review" is: a new page, an update, or a deletion request (S05.4 AC3). */
+export const REVIEW_ITEM_KINDS = ['NEW', 'UPDATE', 'DELETION_REQUEST'] as const;
+export const ReviewItemKind = z.enum(REVIEW_ITEM_KINDS);
+export type ReviewItemKind = z.infer<typeof ReviewItemKind>;
+
+/**
+ * One row of "Pages to review"; holds no page content. For a `DELETION_REQUEST`, `id` is the
+ * request's, `name` the live version's, and `submittedBy` and `submittedAt` who requested it and
+ * when (S05.4 AC3).
+ */
 export const ReviewQueueItem = z.object({
   id: z.uuid(),
   name: z.string(),
-  kind: RevisionKind,
+  kind: ReviewItemKind,
   submittedBy: ReviewSubmitter,
   /** ISO 8601 date-time in UTC. */
   submittedAt: z.iso.datetime(),
 });
 export type ReviewQueueItem = z.infer<typeof ReviewQueueItem>;
 
-/** `GET /api/admin/review-queue`: every pending revision, oldest submission first. */
+/** `GET /api/admin/review-queue`: every pending revision and deletion request, oldest first. */
 export const ReviewQueue = z.object({
   items: z.array(ReviewQueueItem),
 });
@@ -36,6 +45,8 @@ export const ReviewSubmission = z.object({
   submittedBy: ReviewSubmitter,
   /** The revision's version; the admin sends it back when deciding (S04.2 AC9, C14). */
   version: z.int().min(1),
+  /** The instrument's public address for an `UPDATE`, so the live version can be shown next to it; null for a `NEW` page (S05.2 AC2, E05-D5). */
+  liveSlug: z.string().min(1).nullable(),
   page: SafetyPageDisplay,
 });
 export type ReviewSubmission = z.infer<typeof ReviewSubmission>;
@@ -67,3 +78,24 @@ export const RejectSubmissionRequest = z.object({
     .max(REVIEW_NOTE_MAX, { error: `The note must be at most ${REVIEW_NOTE_MAX} characters` }),
 });
 export type RejectSubmissionRequest = z.infer<typeof RejectSubmissionRequest>;
+
+/** `:id` of `GET /api/admin/deletion-requests/:id` and its `/reject` (S05.4 API contract). */
+export const DeletionRequestIdParam = z.object({
+  id: z.uuid(),
+});
+export type DeletionRequestIdParam = z.infer<typeof DeletionRequestIdParam>;
+
+/**
+ * `GET /api/admin/deletion-requests/:id` (S05.4 AC4): the request and the live page exactly as
+ * the public sees it, with its "Last approved" line. No email of the requester.
+ */
+export const DeletionRequestReview = z.object({
+  id: z.uuid(),
+  status: DeletionRequestStatus,
+  /** ISO 8601 date-time in UTC. */
+  requestedAt: z.iso.datetime(),
+  requestedBy: ReviewSubmitter,
+  slug: z.string().min(1),
+  page: PublishedSafetyPage.shape.page,
+});
+export type DeletionRequestReview = z.infer<typeof DeletionRequestReview>;

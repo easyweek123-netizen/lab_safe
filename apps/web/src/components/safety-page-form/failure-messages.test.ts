@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../../api/client';
 import * as decisionMessages from '../../pages/admin-review-submission/decision-messages';
 import * as messages from './failure-messages';
 
@@ -21,6 +22,17 @@ describe('failure messages', () => {
     expect(messages.SESSION_ENDED_MESSAGE).toBe(
       'Your session has ended. Log in again in another tab, then try again here.',
     );
+  });
+
+  it('S05.3 AC5 a 404 on saving says the page no longer exists, for the form and the preview', () => {
+    const notFound = new ApiError('Not found.', 404, 'NOT_FOUND');
+    const text = 'This page no longer exists. It may have been deleted.';
+
+    expect(messages.submitFailureMessage(notFound)).toBe(text);
+    expect(decisionMessages.decisionFailure(notFound)).toEqual({
+      message: text,
+      action: 'back-to-queue',
+    });
   });
 
   it('S04.4 AC4 no exported message contains "submit again"', () => {

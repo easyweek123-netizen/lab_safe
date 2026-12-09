@@ -1,7 +1,9 @@
 import { InstrumentSlugParam } from '@labsafe/shared';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
+import { useMe } from '../../api/auth';
 import { ApiError } from '../../api/client';
 import { usePublishedPage } from '../../api/instruments';
+import { DeletePageConfirmation } from '../../components/DeletePageConfirmation';
 import { SafetyPageView } from '../../components/safety-page-view/SafetyPageView';
 import { NotFoundPage } from '../not-found/NotFoundPage';
 
@@ -14,9 +16,13 @@ function isNotFound(error: unknown): boolean {
 // for anyone, in the same `SafetyPageView` as the admin's preview, with its title as the page's
 // only h1 and the "Last approved" line. A slug outside `InstrumentSlugParam` sends no request;
 // an unknown or unpublished one shows "Page not found". Once loaded, a failed background
-// refresh keeps the page (E03-D7).
+// refresh keeps the page (E03-D7). An approved admin also gets "Delete page" after the page, so
+// the first screen is unchanged (S05.3 AC1); while `me` loads or fails there is none.
 export function SafetyPagePage() {
   const { slug = '' } = useParams();
+  const navigate = useNavigate();
+  const user = useMe().data?.user;
+  const isAdmin = user?.role === 'ADMIN' && user.status === 'APPROVED';
   const validSlug = InstrumentSlugParam.safeParse({ slug }).success;
   const { data, error, isError, isFetching, refetch } = usePublishedPage(slug, {
     enabled: validSlug,
@@ -26,7 +32,23 @@ export function SafetyPagePage() {
     return <NotFoundPage />;
   }
   if (data) {
-    return <SafetyPageView page={data.page} headingLevel={1} />;
+    return (
+      <div className="space-y-8">
+        <SafetyPageView page={data.page} headingLevel={1} />
+        {isAdmin && (
+          <DeletePageConfirmation
+            slug={data.slug}
+            name={data.page.content.name}
+            headingLevel={2}
+            onDeleted={(deleted) =>
+              void navigate('/admin/review', {
+                state: { confirmation: `${deleted.name} was deleted.`, publicPath: null },
+              })
+            }
+          />
+        )}
+      </div>
+    );
   }
   // No data yet, so no title: a hidden h1 keeps one h1 per page. The error state shows unless a
   // Retry is running (then loading again).

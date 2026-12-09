@@ -2,6 +2,7 @@ import { createBrowserRouter, RouterProvider, type RouteObject } from 'react-rou
 import { AppShell } from './components/AppShell';
 import { RequireAccount } from './components/RequireAccount';
 import { AccountsPage } from './pages/admin-accounts/AccountsPage';
+import { DeletionRequestPage } from './pages/admin-deletion-request/DeletionRequestPage';
 import { ReviewQueuePage } from './pages/admin-review/ReviewQueuePage';
 import { ReviewSubmissionPage } from './pages/admin-review-submission/ReviewSubmissionPage';
 import { SignUpsPage } from './pages/admin-sign-ups/SignUpsPage';
@@ -13,6 +14,7 @@ import { NewSafetyPagePage } from './pages/new-safety-page/NewSafetyPagePage';
 import { NotFoundPage } from './pages/not-found/NotFoundPage';
 import { SafetyPagePage } from './pages/safety-page/SafetyPagePage';
 import { SignUpPage } from './pages/signup/SignUpPage';
+import { SuggestUpdatePage } from './pages/suggest-update/SuggestUpdatePage';
 
 // Every route of the web app. The list of pages is in apps/web/CLAUDE.md.
 // Tests render the same routes with a memory router (src/test/render.tsx).
@@ -34,6 +36,7 @@ export const routes: RouteObject[] = [
           { path: 'contribute', element: <ContributorAreaPage /> },
           { path: 'contribute/new', element: <NewSafetyPagePage /> },
           { path: 'contribute/submissions/:id', element: <EditSafetyPagePage /> },
+          { path: 'contribute/suggest-update/:slug', element: <SuggestUpdatePage /> },
         ],
       },
       {
@@ -43,6 +46,7 @@ export const routes: RouteObject[] = [
           { path: 'admin/accounts', element: <AccountsPage /> },
           { path: 'admin/review', element: <ReviewQueuePage /> },
           { path: 'admin/review/:id', element: <ReviewSubmissionPage /> },
+          { path: 'admin/deletion-requests/:id', element: <DeletionRequestPage /> },
         ],
       },
       { path: '*', element: <NotFoundPage /> },

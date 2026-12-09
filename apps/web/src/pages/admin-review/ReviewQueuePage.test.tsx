@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   adminUser,
   approvedUser,
+  deletionRequestQueueItem,
   errorResponse,
   meHandler,
   REVIEW_QUEUE,
@@ -95,6 +96,53 @@ describe('Pages to review', () => {
     const [row] = (await findRows()) as [HTMLElement];
     expect(within(row).getByText('Update')).toBeInTheDocument();
     expect(within(row).queryByText('New')).not.toBeInTheDocument();
+  });
+
+  it('S05.4 AC3 lists a deletion request marked "Deletion request", with the requester, the date and a link to its page', async () => {
+    server.use(
+      meHandler(adminUser),
+      reviewQueueHandler({ items: [fumeHood, deletionRequestQueueItem, centrifuge] }),
+    );
+    renderApp(PAGE);
+
+    const rows = await findRows();
+    expect(rows.map((row) => within(row).getByRole('link').textContent)).toEqual([
+      fumeHood.name,
+      deletionRequestQueueItem.name,
+      centrifuge.name,
+    ]);
+    const request = rows[1] as HTMLElement;
+    expect(
+      within(request).getByRole('link', { name: deletionRequestQueueItem.name }),
+    ).toHaveAttribute('href', `/admin/deletion-requests/${deletionRequestQueueItem.id}`);
+    expect(within(request).getByText('Deletion request')).toBeInTheDocument();
+    expect(within(request).queryByText('New')).not.toBeInTheDocument();
+    expect(within(request).getByText(`Requested by ${approvedUser.name}`)).toBeInTheDocument();
+    expect(request).toHaveTextContent('Requested 28 Nov 2026');
+    expect(request).not.toHaveTextContent('Submitted');
+    // The other kinds still link to their preview.
+    expect(within(rows[0] as HTMLElement).getByRole('link')).toHaveAttribute(
+      'href',
+      `/admin/review/${fumeHood.id}`,
+    );
+  });
+
+  it('S05.4 AC5 shows the confirmation of a rejected deletion request from the router state, with no link', async () => {
+    server.use(meHandler(adminUser), reviewQueueHandler(reviewQueueFixture));
+    const { router } = renderApp(PAGE);
+    await findRows();
+
+    await act(() =>
+      router.navigate(PAGE, {
+        state: {
+          confirmation: 'The deletion request for Rotary evaporator was rejected.',
+          publicPath: null,
+        },
+      }),
+    );
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('The deletion request for Rotary evaporator was rejected.');
+    expect(within(status).queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('S04.1 AC1 shows the confirmation from the router state as a status, and nothing without one', async () => {

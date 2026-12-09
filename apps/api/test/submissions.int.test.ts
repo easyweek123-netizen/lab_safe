@@ -451,18 +451,22 @@ describe('/api/submissions', () => {
           {
             id: second.id,
             name: 'Muffle furnace',
+            kind: 'NEW',
             status: 'PENDING',
             submittedAt: second.submittedAt,
             slug: null,
             reviewNote: null,
+            livePage: null,
           },
           {
             id: first.id,
             name: 'Rotary evaporator',
+            kind: 'NEW',
             status: 'PENDING',
             submittedAt: first.submittedAt,
             slug: null,
             reviewNote: null,
+            livePage: null,
           },
         ],
       });
@@ -484,6 +488,285 @@ describe('/api/submissions', () => {
     it('S03.1 AC14 refuses pending and rejected accounts with 403', async () => {
       expectError(await mine(pending.cookie), 403, 'FORBIDDEN');
       expectError(await mine(rejected.cookie), 403, 'FORBIDDEN');
+    });
+  });
+
+  describe('S05.1 kind and livePage in GET /api/submissions/mine', () => {
+    const CONTENT_COLUMNS = `name, manufacturer, model, description, category, lab_room_id,
+      responsible_name, responsible_contact, hazard_level, training_required, training_given_by,
+      no_significant_hazards, standard_lab_attire_only, hazard_pictograms, before_use,
+      safe_operation, do_not, emergency, emergency_phone, emergency_equipment, photo_id`;
+
+    async function approve(id: string): Promise<void> {
+      const response = await http()
+        .post(`/api/admin/submissions/${id}/approve`)
+        .set('Cookie', admin.cookie)
+        .send({ version: 1 });
+      expect(response.status).toBe(200);
+    }
+
+    /**
+     * A copy of revision `sourceId` as an `UPDATE` of the same instrument by its author, submitted
+     * `minutes` after it, straight into the table (the route arrives in BE-02).
+     */
+    async function insertUpdate(
+      sourceId: string,
+      status: 'PENDING' | 'APPROVED' | 'REJECTED',
+      minutes: number,
+    ): Promise<string> {
+      const reviewed = status !== 'PENDING';
+      const rows: Array<{ id: string }> = await dataSource.query(
+        `INSERT INTO instrument_revisions (instrument_id, kind, status, submitted_by, submitted_at,
+           reviewed_by, reviewed_at, review_note, ${CONTENT_COLUMNS})
+         SELECT instrument_id, 'UPDATE', $2, submitted_by, submitted_at + make_interval(mins => $3),
+           $4::uuid, $5::timestamptz, $6, ${CONTENT_COLUMNS}
+         FROM instrument_revisions WHERE id = $1 RETURNING id`,
+        [
+          sourceId,
+          status,
+          minutes,
+          reviewed ? admin.id : null,
+          reviewed ? new Date() : null,
+          status === 'REJECTED' ? 'Fix the photo.' : null,
+        ],
+      );
+      return rows[0]!.id;
+    }
+
+    /** Points the instrument of `revisionId` at it, as approving an update does. */
+    async function publish(revisionId: string): Promise<void> {
+      await dataSource.query(
+        `UPDATE instruments SET published_revision_id = $1
+         WHERE id = (SELECT instrument_id FROM instrument_revisions WHERE id = $1)`,
+        [revisionId],
+      );
+    }
+
+    /** The caller's rows as `id → { kind, status, slug, livePage }`. */
+    async function rowsOf(user: SignedIn) {
+      const response = await mine(user.cookie);
+      expect(response.status).toBe(200);
+      const { submissions } = MySubmissions.parse(response.body);
+      return submissions.map(({ id, kind, status, slug, livePage }) => ({
+        id,
+        kind,
+        status,
+        slug,
+        livePage,
+      }));
+    }
+
+    it('S05.1 AC1 sets livePage only on the published row, with openUpdate null', async () => {
+      const published = Submission.parse((await submit(author.cookie, page())).body);
+      await approve(published.id);
+      const stillPending = Submission.parse(
+        (await submit(author.cookie, page({ name: 'Muffle furnace' }))).body,
+      );
+
+      expect(await rowsOf(author)).toEqual([
+        { id: stillPending.id, kind: 'NEW', status: 'PENDING', slug: null, livePage: null },
+        {
+          id: published.id,
+          kind: 'NEW',
+          status: 'APPROVED',
+          slug: 'rotary-evaporator',
+          livePage: { openUpdate: null, deletionRequest: null },
+        },
+      ]);
+    });
+
+    it('S05.1 AC1 marks updates, moves livePage to the live update, and carries the pending one', async () => {
+      const first = Submission.parse((await submit(author.cookie, page())).body);
+      await approve(first.id);
+      const live = await insertUpdate(first.id, 'APPROVED', 1);
+      await publish(live);
+      const open = await insertUpdate(first.id, 'PENDING', 2);
+
+      expect(await rowsOf(author)).toEqual([
+        { id: open, kind: 'UPDATE', status: 'PENDING', slug: null, livePage: null },
+        {
+          id: live,
+          kind: 'UPDATE',
+          status: 'APPROVED',
+          slug: 'rotary-evaporator',
+          livePage: { openUpdate: { id: open, status: 'PENDING' }, deletionRequest: null },
+        },
+        {
+          id: first.id,
+          kind: 'NEW',
+          status: 'APPROVED',
+          slug: 'rotary-evaporator',
+          livePage: null,
+        },
+      ]);
+    });
+
+    it('S05.1 AC1 carries a rejected open update, and an older approved update is not open', async () => {
+      const first = Submission.parse((await submit(author.cookie, page())).body);
+      await approve(first.id);
+      const older = await insertUpdate(first.id, 'APPROVED', 1);
+      const rejectedUpdate = await insertUpdate(first.id, 'REJECTED', 2);
+
+      const rows = await rowsOf(author);
+
+      expect(rows.map(({ id }) => id)).toEqual([rejectedUpdate, older, first.id]);
+      expect(rows.find(({ id }) => id === first.id)?.livePage).toEqual({
+        openUpdate: { id: rejectedUpdate, status: 'REJECTED' },
+        deletionRequest: null,
+      });
+      expect(rows.filter(({ livePage }) => livePage !== null)).toHaveLength(1);
+    });
+
+    it('S05.1 AC1 keeps each open update on its own page', async () => {
+      const rotary = Submission.parse((await submit(author.cookie, page())).body);
+      const furnace = Submission.parse(
+        (await submit(author.cookie, page({ name: 'Muffle furnace' }))).body,
+      );
+      await approve(rotary.id);
+      await approve(furnace.id);
+      const rotaryUpdate = await insertUpdate(rotary.id, 'PENDING', 5);
+
+      const byId = new Map((await rowsOf(author)).map((row) => [row.id, row]));
+
+      expect(byId.get(rotary.id)?.livePage).toEqual({
+        openUpdate: { id: rotaryUpdate, status: 'PENDING' },
+        deletionRequest: null,
+      });
+      expect(byId.get(furnace.id)?.livePage).toEqual({ openUpdate: null, deletionRequest: null });
+    });
+
+    it('S05.1 AC1 the same holds for an admin who posted a page', async () => {
+      const adminPhoto = await insertPhoto(app, admin.id);
+      const published = Submission.parse(
+        (await submit(admin.cookie, page({ photoId: adminPhoto }))).body,
+      );
+      await approve(published.id);
+      const open = await insertUpdate(published.id, 'PENDING', 1);
+
+      expect(await rowsOf(admin)).toEqual([
+        { id: open, kind: 'UPDATE', status: 'PENDING', slug: null, livePage: null },
+        {
+          id: published.id,
+          kind: 'NEW',
+          status: 'APPROVED',
+          slug: 'rotary-evaporator',
+          livePage: { openUpdate: { id: open, status: 'PENDING' }, deletionRequest: null },
+        },
+      ]);
+    });
+
+    it("S05.1 AC1 a second contributor and an admin who didn't post the page have no row of it", async () => {
+      const published = Submission.parse((await submit(author.cookie, page())).body);
+      await approve(published.id);
+      await insertUpdate(published.id, 'PENDING', 1);
+
+      expect(await rowsOf(other)).toEqual([]);
+      expect(await rowsOf(admin)).toEqual([]);
+    });
+  });
+
+  describe('S05.4 livePage.deletionRequest in GET /api/submissions/mine', () => {
+    const NOTE = 'The instrument is still in use in room 1.02;\nask Dr. Lee first.';
+
+    async function publishedPage(): Promise<{ revisionId: string; instrumentId: string }> {
+      const submission = Submission.parse((await submit(author.cookie, page())).body);
+      const approved = await http()
+        .post(`/api/admin/submissions/${submission.id}/approve`)
+        .set('Cookie', admin.cookie)
+        .send({ version: 1 });
+      expect(approved.status).toBe(200);
+      const rows: Array<{ instrument_id: string }> = await dataSource.query(
+        'SELECT instrument_id FROM instrument_revisions WHERE id = $1',
+        [submission.id],
+      );
+      return { revisionId: submission.id, instrumentId: rows[0]!.instrument_id };
+    }
+
+    /** A request of the author's instrument straight into the table (the route arrives in BE-02). */
+    async function insertRequest(
+      instrumentId: string,
+      status: 'PENDING' | 'REJECTED',
+    ): Promise<void> {
+      const rejectedRequest = status === 'REJECTED';
+      await dataSource.query(
+        `INSERT INTO deletion_requests (instrument_id, requested_by, requested_at, status,
+           reviewed_by, reviewed_at, review_note)
+         VALUES ($1, $2, now(), $3, $4, $5, $6)`,
+        [
+          instrumentId,
+          author.id,
+          status,
+          rejectedRequest ? admin.id : null,
+          rejectedRequest ? new Date() : null,
+          rejectedRequest ? NOTE : null,
+        ],
+      );
+    }
+
+    async function livePages(): Promise<Array<{ id: string; livePage: unknown }>> {
+      const response = await mine(author.cookie);
+      expect(response.status).toBe(200);
+      return MySubmissions.parse(response.body).submissions.map(({ id, livePage }) => ({
+        id,
+        livePage,
+      }));
+    }
+
+    it('S05.4 AC1 a live row without a request has deletionRequest null', async () => {
+      const { revisionId } = await publishedPage();
+
+      expect(await livePages()).toEqual([
+        { id: revisionId, livePage: { openUpdate: null, deletionRequest: null } },
+      ]);
+    });
+
+    it('S05.4 AC1 a pending request is on the live row only, with no note', async () => {
+      const { revisionId, instrumentId } = await publishedPage();
+      const stillPending = Submission.parse(
+        (await submit(author.cookie, page({ name: 'Muffle furnace' }))).body,
+      );
+      await insertRequest(instrumentId, 'PENDING');
+
+      expect(await livePages()).toEqual([
+        { id: stillPending.id, livePage: null },
+        {
+          id: revisionId,
+          livePage: { openUpdate: null, deletionRequest: { status: 'PENDING', reviewNote: null } },
+        },
+      ]);
+    });
+
+    it("S05.4 AC5 a rejected request carries the admin's note word for word with its line breaks", async () => {
+      const { revisionId, instrumentId } = await publishedPage();
+      await insertRequest(instrumentId, 'REJECTED');
+
+      expect(await livePages()).toEqual([
+        {
+          id: revisionId,
+          livePage: { openUpdate: null, deletionRequest: { status: 'REJECTED', reviewNote: NOTE } },
+        },
+      ]);
+    });
+
+    it('S05.4 AC1 the request of one page is not on the live row of another', async () => {
+      const rotary = await publishedPage();
+      const furnace = Submission.parse(
+        (await submit(author.cookie, page({ name: 'Muffle furnace' }))).body,
+      );
+      const approved = await http()
+        .post(`/api/admin/submissions/${furnace.id}/approve`)
+        .set('Cookie', admin.cookie)
+        .send({ version: 1 });
+      expect(approved.status).toBe(200);
+      await insertRequest(rotary.instrumentId, 'PENDING');
+
+      const byId = new Map((await livePages()).map((row) => [row.id, row.livePage]));
+
+      expect(byId.get(rotary.revisionId)).toEqual({
+        openUpdate: null,
+        deletionRequest: { status: 'PENDING', reviewNote: null },
+      });
+      expect(byId.get(furnace.id)).toEqual({ openUpdate: null, deletionRequest: null });
     });
   });
 });

@@ -1,4 +1,9 @@
-import { MySubmissions, Submission, type SafetyPageContent } from '@labsafe/shared';
+import {
+  DeletionRequest,
+  MySubmissions,
+  Submission,
+  type SafetyPageContent,
+} from '@labsafe/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiSend } from './client';
 
@@ -62,5 +67,22 @@ export function useUpdateSubmission(id: string) {
         queryClient.invalidateQueries({ queryKey: MY_SUBMISSIONS_KEY }),
         queryClient.invalidateQueries({ queryKey: submissionKey(id) }),
       ]),
+  });
+}
+
+/**
+ * `POST /api/instruments/:slug/deletion-request` → 201 `DeletionRequest` (S05.4 AC1): the author
+ * asks an admin to delete their published page. No body, but `apiSend` still sends `{}` as JSON,
+ * so it passes the server's origin check. Sent at once even offline (`networkMode: 'always'`);
+ * success reloads My submissions and settles once that has answered, so the row shows the
+ * pending request.
+ */
+export function useRequestDeletion(slug: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: 'always',
+    mutationFn: () =>
+      apiSend('POST', `/instruments/${encodeURIComponent(slug)}/deletion-request`, DeletionRequest),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: MY_SUBMISSIONS_KEY }),
   });
 }

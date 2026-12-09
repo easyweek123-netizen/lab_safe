@@ -1,13 +1,15 @@
 /**
- * Shared steps of the review journeys (S04.1, S04.2, S04.3): a unique page name per test, open
- * "Pages to review" from the header, find one pending page's row by its name, open its preview,
- * approve or reject it there, and submit or publish a page through the API with `request` contexts.
+ * Shared steps of the review journeys (S04.1, S04.2, S04.3, S05.1): a unique page name per test,
+ * open "Pages to review" from the header, find one pending page's row by its name, open its
+ * preview, approve or reject it there, check that a photo really loaded, and submit, publish or
+ * suggest an update of a page through the API with `request` contexts.
  */
 import { readFile } from 'node:fs/promises';
 import {
   expect,
   request,
   type APIRequestContext,
+  type Locator,
   type Page,
   type TestInfo,
 } from '@playwright/test';
@@ -29,6 +31,21 @@ export function todayInBrowser(page: Page): Promise<string> {
   return page.evaluate(() =>
     new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' }).format(new Date()),
   );
+}
+
+/**
+ * Waits until the image `photo` is shown and its file really loaded (`naturalWidth > 0`), so a
+ * broken photo address fails the test (C19, S04.1 F2).
+ */
+export async function expectPhotoLoaded(photo: Locator) {
+  await expect(photo).toBeVisible();
+  await expect
+    .poll(() =>
+      photo.evaluate((image) =>
+        image instanceof HTMLImageElement && image.complete ? image.naturalWidth : 0,
+      ),
+    )
+    .toBeGreaterThan(0);
 }
 
 /** Follows the header's "Pages to review" link and waits for the loaded list. */
@@ -129,6 +146,8 @@ export type ApiPageOptions = {
   hazards?: readonly string[];
   /** PPE item values (`PROTECTIVE_EQUIPMENT`); default safety glasses. */
   protectiveEquipment?: readonly string[];
+  /** The Safe operation text; default "Start the rotation before the vacuum." */
+  safeOperation?: string;
 };
 
 /** A complete `SafetyPageContent` called `name`, a medium hazard page that needs training. */
@@ -164,7 +183,7 @@ function pageContent(name: string, photoId: string, labRoomId: string, options: 
     })),
     standardLabAttireOnly: false,
     beforeUse: 'Check the glassware for cracks.',
-    safeOperation: 'Start the rotation before the vacuum.',
+    safeOperation: options.safeOperation ?? 'Start the rotation before the vacuum.',
     doNot: 'Do not heat a closed system.',
     emergency: 'Stop the bath, vent the system and call for help.',
     emergencyPhone: '112',
@@ -178,8 +197,15 @@ export type ApiSubmission = { id: string; photoId: string };
 /** An approved contributor with a request context of its own, to submit pages through the API. */
 export type ApiContributor = {
   account: Account;
+  /** The contributor's logged-in request context, to read as them (a pending update's photo). */
+  api: APIRequestContext;
   /** Uploads the photo and submits a complete page called `name` (S03.1 API contract). */
   submit: (name: string, options?: ApiPageOptions) => Promise<ApiSubmission>;
+  /**
+   * Uploads a new photo and suggests an update of the published page at `slug`, a complete page
+   * called `name` (S05.1 API contract: `POST /api/instruments/:slug/updates`); only its author may.
+   */
+  suggestUpdate: (slug: string, name: string, options?: ApiPageOptions) => Promise<ApiSubmission>;
   dispose: () => Promise<void>;
 };
 
@@ -214,12 +240,17 @@ export async function apiContributor(testInfo: TestInfo): Promise<ApiContributor
   const labRoomId: string = firstRoom;
   const jpeg = await readFile(INSTRUMENT_JPEG);
 
-  async function submit(name: string, options: ApiPageOptions = {}): Promise<ApiSubmission> {
+  async function uploadPhoto(): Promise<string> {
     const upload = await contributor.post('/api/photos', {
       multipart: { photo: { name: 'instrument.jpg', mimeType: 'image/jpeg', buffer: jpeg } },
     });
     await expectOk(upload, 'Uploading the photo');
     const { id: photoId } = (await upload.json()) as { id: string };
+    return photoId;
+  }
+
+  async function submit(name: string, options: ApiPageOptions = {}): Promise<ApiSubmission> {
+    const photoId = await uploadPhoto();
     const submitted = await contributor.post('/api/submissions', {
       data: pageContent(name, photoId, labRoomId, options),
     });
@@ -228,7 +259,21 @@ export async function apiContributor(testInfo: TestInfo): Promise<ApiContributor
     return { id: submissionId, photoId };
   }
 
-  return { account, submit, dispose: () => contributor.dispose() };
+  async function suggestUpdate(
+    slug: string,
+    name: string,
+    options: ApiPageOptions = {},
+  ): Promise<ApiSubmission> {
+    const photoId = await uploadPhoto();
+    const suggested = await contributor.post(`/api/instruments/${slug}/updates`, {
+      data: pageContent(name, photoId, labRoomId, options),
+    });
+    await expectOk(suggested, 'Suggesting the update');
+    const { id: submissionId } = (await suggested.json()) as { id: string };
+    return { id: submissionId, photoId };
+  }
+
+  return { account, api: contributor, submit, suggestUpdate, dispose: () => contributor.dispose() };
 }
 
 /**

@@ -2,6 +2,7 @@ import type { RevisionStatus, SubmissionSummary } from '@labsafe/shared';
 import { Link } from 'react-router';
 import { useMySubmissions } from '../../api/submissions';
 import { formatDate } from '../../components/format-date';
+import { LivePageActions } from './LivePageActions';
 
 /** A submission's status in words (never by colour alone). */
 const STATUS_LABELS: Record<RevisionStatus, string> = {
@@ -25,7 +26,8 @@ function rowLink(submission: SubmissionSummary): string | null {
 // first, as `GET /api/submissions/mine` returns them; loading, empty, error with Retry. Each name
 // is a link to the submission's edit page (S03.2 AC1), or to the public page once approved (S04.2
 // AC10). A rejected row shows the admin's note word for word, line breaks kept, and links to the
-// fix form (S04.3 AC4).
+// fix form (S04.3 AC4). An update row is marked "Update" (new pages are not marked), and the row
+// students see now gets the live page's actions (S05.1 AC1, AC5).
 export function MySubmissions() {
   const { data, isPending, isError, isFetching, refetch } = useMySubmissions();
 
@@ -78,6 +80,13 @@ export function MySubmissions() {
                   </Link>
                 )}
               </p>
+              {submission.kind === 'UPDATE' && (
+                <p className="text-base">
+                  <span className="inline-block rounded border border-slate-400 px-2 text-slate-900">
+                    Update
+                  </span>
+                </p>
+              )}
               <p className="text-base text-slate-700">
                 Submitted{' '}
                 <time dateTime={submission.submittedAt}>{formatDate(submission.submittedAt)}</time>
@@ -87,6 +96,13 @@ export function MySubmissions() {
                 <p className="text-base break-words whitespace-pre-wrap text-slate-900">
                   {`Admin's note: ${submission.reviewNote}`}
                 </p>
+              )}
+              {submission.livePage !== null && submission.slug !== null && (
+                <LivePageActions
+                  slug={submission.slug}
+                  name={submission.name}
+                  livePage={submission.livePage}
+                />
               )}
             </li>
           );

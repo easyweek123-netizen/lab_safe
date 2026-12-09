@@ -15,6 +15,7 @@ import {
   signUpApproved,
 } from '../helpers/accounts';
 import {
+  expectPhotoLoaded,
   openReviewQueue,
   openReviewSubmission,
   reviewRow,
@@ -76,7 +77,8 @@ test('S04.1 AC1 AC4 AC9 a contributor submits → the admin finds it in "Pages t
   const id = await openReviewSubmission(page, name);
   expect(page.url()).toContain(`/admin/review/${id}`);
   await expect(page.getByText(`Submitted by ${contributor.name} on ${today}`)).toBeVisible();
-  await expect(page.getByRole('img', { name: `Photo of ${name}` })).toBeVisible();
+  // The admin's browser really loads the contributor's photo (S04.1 F2, S05.1 AC11, C19).
+  await expectPhotoLoaded(page.getByRole('img', { name: `Photo of ${name}` }));
   await expect(page.getByText('Manufacturer: Büchi', { exact: true })).toBeVisible();
 
   const glance = region(page, 'At a glance');

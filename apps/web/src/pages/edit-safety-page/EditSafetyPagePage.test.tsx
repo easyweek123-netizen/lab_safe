@@ -1125,4 +1125,44 @@ describe('EditSafetyPagePage', { timeout: 30_000 }, () => {
     expect(screen.getByLabelText('Short description')).toHaveValue(NEW_DESCRIPTION);
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
   });
+
+  it('S05.3 AC5 a save after the page was deleted shows "This page no longer exists. It may have been deleted." and keeps every value', async () => {
+    const { sent } = setUp({ respond: () => errorResponse(404, 'NOT_FOUND', 'Not found.') });
+    const { user, router } = await openForm();
+    await changeDescription(user);
+
+    await pressSave(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This page no longer exists. It may have been deleted.',
+    );
+    expect(sent).toHaveLength(1);
+    expect(router.state.location.pathname).toBe(PAGE);
+    expect(screen.getByRole('heading', { level: 1, name: 'Edit safety page' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Short description')).toHaveValue(NEW_DESCRIPTION);
+    expect(screen.getByLabelText('Name')).toHaveValue('Rotary evaporator');
+    expect(screen.getByRole('img', { name: 'Photo of the instrument' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  });
+
+  it('S05.3 AC5 a resubmission after the page was deleted shows "This page no longer exists. It may have been deleted." and keeps the fix form', async () => {
+    const { sent } = setUp({
+      submission: rejectedSubmission,
+      respond: () => errorResponse(404, 'NOT_FOUND', 'Not found.'),
+    });
+    const { user, router } = await openFixForm();
+    await changeSafeOperation(user);
+
+    await user.click(screen.getByRole('button', { name: 'Resubmit for review' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This page no longer exists. It may have been deleted.',
+    );
+    expect(sent).toHaveLength(1);
+    expect(router.state.location.pathname).toBe(PAGE);
+    expect(screen.getByRole('heading', { level: 1, name: 'Fix safety page' })).toBeInTheDocument();
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(screen.getByLabelText('Safe operation')).toHaveValue(NEW_SAFE_OPERATION);
+    expect(screen.getByRole('button', { name: 'Resubmit for review' })).toBeEnabled();
+  });
 });

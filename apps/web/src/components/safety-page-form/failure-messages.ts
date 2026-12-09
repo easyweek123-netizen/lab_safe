@@ -46,7 +46,13 @@ export const SUBMIT_UNREACHABLE_MESSAGE =
 export const SUBMIT_FAILED_MESSAGE =
   'Something went wrong on our side. Your page is still here; try again.';
 
-/** The `alert` above the submit button for a failed submit that names no field (AC17; a 409, S04.2 AC10). */
+/**
+ * A 404 on saving or resubmitting: the page is gone, for example deleted by an admin while the
+ * form was open (S05.3 AC5); the form keeps every value. The admin's preview shows it too.
+ */
+export const PAGE_DELETED_MESSAGE = 'This page no longer exists. It may have been deleted.';
+
+/** The `alert` above the submit button for a failed submit that names no field (AC17; a 409, S04.2 AC10; a 404, S05.3 AC5). */
 export function submitFailureMessage(error: unknown): string {
   if (!(error instanceof ApiError)) {
     return SUBMIT_FAILED_MESSAGE;
@@ -58,6 +64,8 @@ export function submitFailureMessage(error: unknown): string {
       return SESSION_ENDED_MESSAGE;
     case 403:
       return CANNOT_SUBMIT_MESSAGE;
+    case 404:
+      return PAGE_DELETED_MESSAGE;
     case 409:
       // The server's own message, e.g. "This page has already been reviewed." (S04.2 AC10).
       return error.code ? error.message : SUBMIT_FAILED_MESSAGE;

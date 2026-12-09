@@ -3,6 +3,9 @@ import {
   AdminUserList,
   CATEGORIES,
   CurrentUser,
+  DeletedInstrument,
+  DeletionRequest,
+  DeletionRequestReview,
   HAZARD_LEVELS,
   HAZARD_PICTOGRAMS,
   HAZARD_TYPES,
@@ -14,6 +17,7 @@ import {
   ErrorResponse,
   ReviewDecision,
   ReviewQueue,
+  ReviewQueueItem,
   ReviewSubmission,
   SafetyPageContent,
   SafetyPageDisplay,
@@ -21,6 +25,7 @@ import {
   Submission,
   type AccountStatus,
   type ErrorCode,
+  type LivePage,
   type Role,
 } from '@labsafe/shared';
 import { http, HttpResponse } from 'msw';
@@ -226,11 +231,13 @@ export const mySubmissionsFixture = MySubmissions.parse({
   submissions: [
     {
       id: rotavapSubmission.id,
+      kind: 'NEW',
       name: rotavapSubmission.content.name,
       status: rotavapSubmission.status,
       submittedAt: rotavapSubmission.submittedAt,
       slug: null,
       reviewNote: null,
+      livePage: null,
     },
   ],
 });
@@ -292,6 +299,7 @@ export const reviewSubmissionFixture = ReviewSubmission.parse({
   submittedAt: reviewQueueFixture.items[0]?.submittedAt,
   submittedBy: { id: approvedUser.id, name: approvedUser.name },
   version: 1,
+  liveSlug: null,
   page: rotavapDisplay,
 });
 
@@ -353,6 +361,103 @@ export function publishedPageHandler(published: PublishedSafetyPage) {
       : errorResponse(404, 'NOT_FOUND', 'Not found.'),
   );
 }
+
+/** `POST /api/instruments/:slug/updates` (S05.1): suggest an update of a published page. */
+export const INSTRUMENT_UPDATES = '*/api/instruments/:slug/updates';
+
+/**
+ * `GET /api/submissions/mine` of `approvedUser` once "Rotary evaporator" was published: its one
+ * row is the live version (`livePage`), with `openUpdate` and `deletionRequest` (default: none).
+ */
+export function liveSubmissionsFixture(
+  openUpdate: LivePage['openUpdate'] = null,
+  deletionRequest: LivePage['deletionRequest'] = null,
+): MySubmissions {
+  return MySubmissions.parse({
+    submissions: [
+      {
+        id: rotavapSubmission.id,
+        kind: 'NEW',
+        name: rotavapSubmission.content.name,
+        status: 'APPROVED',
+        submittedAt: rotavapSubmission.submittedAt,
+        slug: publishedPageFixture.slug,
+        reviewNote: null,
+        livePage: { openUpdate, deletionRequest },
+      },
+    ],
+  });
+}
+
+/** The 201 answer to suggesting an update of "Rotary evaporator" as `approvedUser`. */
+export const rotavapUpdateSubmission = Submission.parse({
+  ...rotavapSubmission,
+  id: '3f2e1d0c-9b8a-4c7d-8e6f-5a4b3c2d1e02',
+  kind: 'UPDATE',
+  submittedAt: '2026-11-27T12:00:00.000Z',
+  updatedAt: '2026-11-27T12:00:00.000Z',
+});
+
+/** `DELETE /api/admin/instruments/:slug` (S05.3): an admin deletes a published page. */
+export const ADMIN_INSTRUMENT = '*/api/admin/instruments/:slug';
+
+/** The 200 answer to deleting "Rotary evaporator": its slug and the live version's name. */
+export const deletedInstrumentFixture = DeletedInstrument.parse({
+  slug: publishedPageFixture.slug,
+  name: rotavapContent.name,
+});
+
+/** `POST /api/instruments/:slug/deletion-request` (S05.4): the author asks an admin to delete. */
+export const INSTRUMENT_DELETION_REQUEST = '*/api/instruments/:slug/deletion-request';
+
+/** The 201 answer to requesting deletion of "Rotary evaporator" as `approvedUser`. Midday UTC. */
+export const deletionRequestFixture = DeletionRequest.parse({
+  id: '6b5a4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c01',
+  status: 'PENDING',
+  requestedAt: '2026-11-28T12:00:00.000Z',
+});
+
+/** `GET /api/admin/deletion-requests/:id` and its reject (S05.4). */
+export const ADMIN_DELETION_REQUEST = '*/api/admin/deletion-requests/:id';
+export const REJECT_DELETION_REQUEST = '*/api/admin/deletion-requests/:id/reject';
+
+/** The queue row of `deletionRequestFixture`: the live version's name, who asked and when. */
+export const deletionRequestQueueItem = ReviewQueueItem.parse({
+  id: deletionRequestFixture.id,
+  name: rotavapContent.name,
+  kind: 'DELETION_REQUEST',
+  submittedBy: { id: approvedUser.id, name: approvedUser.name },
+  submittedAt: deletionRequestFixture.requestedAt,
+});
+
+/** `deletionRequestFixture` as the admin opens it: the live page as the public sees it. */
+export const deletionRequestReviewFixture = DeletionRequestReview.parse({
+  id: deletionRequestFixture.id,
+  status: 'PENDING',
+  requestedAt: deletionRequestFixture.requestedAt,
+  requestedBy: { id: approvedUser.id, name: approvedUser.name },
+  slug: publishedPageFixture.slug,
+  page: publishedPageFixture.page,
+});
+
+/**
+ * `GET /api/admin/deletion-requests/:id` answering with `review` for its own id and 404 for any
+ * other. Use with `server.use(…)`.
+ */
+export function deletionRequestReviewHandler(review: DeletionRequestReview) {
+  return http.get(ADMIN_DELETION_REQUEST, ({ params }) =>
+    params.id === review.id
+      ? HttpResponse.json(DeletionRequestReview.parse(review))
+      : errorResponse(404, 'NOT_FOUND', 'Not found.'),
+  );
+}
+
+/** The 200 answer to rejecting `deletionRequestFixture`. */
+export const rejectDeletionRequestDecisionFixture = ReviewDecision.parse({
+  id: deletionRequestFixture.id,
+  status: 'REJECTED',
+  slug: null,
+});
 
 export const handlers = [
   http.get('*/api/meta/lists', () => HttpResponse.json(metaListsFixture)),

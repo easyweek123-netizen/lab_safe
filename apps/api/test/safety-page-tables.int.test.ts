@@ -282,17 +282,20 @@ describe('safety page tables', () => {
        WHERE tablename = 'instrument_revisions' ORDER BY indexname`,
     );
 
-    // E04 (S04.2 AC3) adds the unique (instrument_id, id) and the photo and queue indexes.
+    // E04 (S04.2 AC3) adds the unique (instrument_id, id) and the photo and queue indexes; E05
+    // (S05.1 AC6) the partial unique index on open updates.
     expect(rows.map(({ indexname }) => indexname)).toEqual([
       'instrument_revisions_instrument_id_id_key',
       'instrument_revisions_instrument_id_idx',
+      'instrument_revisions_one_open_update_idx',
       'instrument_revisions_photo_id_idx',
       'instrument_revisions_pkey',
       'instrument_revisions_status_submitted_at_idx',
       'instrument_revisions_submitted_by_idx',
     ]);
-    expect(rows[1]?.indexdef).toMatch(/\(instrument_id\)/);
-    expect(rows[5]?.indexdef).toMatch(/\(submitted_by\)/);
+    const definitions = new Map(rows.map(({ indexname, indexdef }) => [indexname, indexdef]));
+    expect(definitions.get('instrument_revisions_instrument_id_idx')).toMatch(/\(instrument_id\)/);
+    expect(definitions.get('instrument_revisions_submitted_by_idx')).toMatch(/\(submitted_by\)/);
   });
 
   it('S03.1 AC13 accepts a complete revision with its hazard and PPE rows', async () => {

@@ -32,9 +32,53 @@ export const Submission = z.object({
 });
 export type Submission = z.infer<typeof Submission>;
 
+/**
+ * A deletion request's state (S05.4 API contract, E05-D4). The database CHECK on
+ * `deletion_requests.status` is built from this constant (design doc I5). A deleted page has no
+ * request left, so there is no `APPROVED`.
+ */
+export const DELETION_REQUEST_STATUSES = ['PENDING', 'REJECTED'] as const;
+export const DeletionRequestStatus = z.enum(DELETION_REQUEST_STATUSES);
+export type DeletionRequestStatus = z.infer<typeof DeletionRequestStatus>;
+
+/** `POST /api/instruments/:slug/deletion-request` → 201 (S05.4 AC1). */
+export const DeletionRequest = z.object({
+  id: z.uuid(),
+  status: DeletionRequestStatus,
+  /** ISO 8601 date-time in UTC. */
+  requestedAt: z.iso.datetime(),
+});
+export type DeletionRequest = z.infer<typeof DeletionRequest>;
+
+/**
+ * The page a live row of "My submissions" shows (S05.1 API contract, E05-D3): its one open
+ * update, pending or rejected (E05-D2), or null, and its deletion request (S05.4).
+ */
+export const LivePage = z.object({
+  openUpdate: z
+    .object({
+      id: z.uuid(),
+      status: z.enum(['PENDING', 'REJECTED']),
+    })
+    .nullable(),
+  /**
+   * The page's deletion request, or null (S05.4 AC1); `reviewNote` is the admin's note, set only
+   * when the request was rejected (S05.4 AC5).
+   */
+  deletionRequest: z
+    .object({
+      status: DeletionRequestStatus,
+      reviewNote: z.string().nullable(),
+    })
+    .nullable(),
+});
+export type LivePage = z.infer<typeof LivePage>;
+
 /** One row of "My submissions". */
 export const SubmissionSummary = z.object({
   id: z.uuid(),
+  /** `NEW` for a first version, `UPDATE` for a suggested update (S05.1 AC1). */
+  kind: RevisionKind,
   name: z.string(),
   status: RevisionStatus,
   submittedAt: z.iso.datetime(),
@@ -42,6 +86,8 @@ export const SubmissionSummary = z.object({
   slug: z.string().min(1).nullable(),
   /** The admin's note, set only for a rejected page (S04.3 AC4). */
   reviewNote: z.string().nullable(),
+  /** Set only on the row of the revision students see now (S05.1 AC1); null on every other. */
+  livePage: LivePage.nullable(),
 });
 export type SubmissionSummary = z.infer<typeof SubmissionSummary>;
 

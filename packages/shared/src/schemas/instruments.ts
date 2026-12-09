@@ -37,3 +37,13 @@ export const PublishedSafetyPage = z.object({
   }),
 });
 export type PublishedSafetyPage = z.infer<typeof PublishedSafetyPage>;
+
+/**
+ * `DELETE /api/admin/instruments/:slug` → 200: the deleted page's address and the name of its
+ * live version, for "<name> was deleted." (S05.3 AC3).
+ */
+export const DeletedInstrument = z.object({
+  slug: z.string().min(1),
+  name: z.string().min(1),
+});
+export type DeletedInstrument = z.infer<typeof DeletedInstrument>;
