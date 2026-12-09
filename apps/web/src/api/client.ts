@@ -64,11 +64,12 @@ export async function apiGet<T>(path: string, schema: z.ZodType<T>): Promise<T> 
   return parseBody(res, schema);
 }
 
-type SendMethod = 'POST' | 'PUT';
+type SendMethod = 'POST' | 'PUT' | 'DELETE';
 
 /**
- * POST or PUT `/api` + `path`. Always sends `Content-Type: application/json`, with `{}` when
- * there is no `body` (E02 design "Cross-site requests"). Without a `schema` the action answers
+ * POST, PUT or DELETE `/api` + `path`. Always sends `Content-Type: application/json`, with `{}`
+ * when there is no `body` (E02 design "Cross-site requests"; a DELETE too, so it passes the
+ * server's origin check, S05.3). Without a `schema` the action answers
  * 204 and nothing is read; with one, the body is validated. Errors as in `apiGet`.
  */
 export async function apiSend(method: SendMethod, path: string): Promise<void>;

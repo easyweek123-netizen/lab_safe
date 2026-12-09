@@ -3,13 +3,20 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  ADMIN_INSTRUMENT,
   adminUser,
   approvedUser,
+  deletedInstrumentFixture,
   errorResponse,
   INSTRUMENT,
+  ME,
   meHandler,
+  pendingUser,
   publishedPageFixture,
   publishedPageHandler,
+  rejectedUser,
+  reviewQueueFixture,
+  reviewQueueHandler,
   rotavapContent,
   server,
 } from '../../test/msw';
@@ -183,5 +190,100 @@ describe('Public safety page', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Page not found' })).not.toBeInTheDocument();
+  });
+
+  describe('S05.3 "Delete page" for admins', () => {
+    it('S05.3 AC1 shows an approved admin "Delete page" at the end of the page', async () => {
+      server.use(meHandler(adminUser), publishedPageHandler(publishedPageFixture));
+      renderApp(PAGE);
+
+      const button = await screen.findByRole('button', { name: 'Delete page' });
+      const article = screen.getByRole('article');
+      expect(within(article).queryByRole('button', { name: 'Delete page' })).toBeNull();
+      // After the page's content, so the first screen is unchanged.
+      expect(article.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    });
+
+    it.each([
+      ['an anonymous visitor', null],
+      ['an approved contributor (also the author)', approvedUser],
+      ['a pending account', pendingUser],
+      ['a rejected account', rejectedUser],
+    ])('S05.3 AC1 shows %s no "Delete page"', async (_label, user) => {
+      server.use(meHandler(user), publishedPageHandler(publishedPageFixture));
+      const { queryClient } = renderApp(PAGE);
+
+      expect(await screen.findByRole('article')).toBeInTheDocument();
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(screen.queryByRole('button', { name: 'Delete page' })).toBeNull();
+    });
+
+    it('S05.3 AC1 shows no "Delete page" while "me" loads, and the page is unchanged', async () => {
+      server.use(
+        http.get(ME, async () => {
+          await delay('infinite');
+          return HttpResponse.json({ user: adminUser });
+        }),
+        publishedPageHandler(publishedPageFixture),
+      );
+      renderApp(PAGE);
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: rotavapContent.name }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete page' })).toBeNull();
+    });
+
+    it('S05.3 AC1 shows no "Delete page" when "me" fails, and the page is unchanged', async () => {
+      server.use(
+        http.get(ME, () => errorResponse(500, 'INTERNAL_ERROR', 'Internal error.')),
+        publishedPageHandler(publishedPageFixture),
+      );
+      const { queryClient } = renderApp(PAGE);
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: rotavapContent.name }),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(screen.queryByRole('button', { name: 'Delete page' })).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('S05.3 AC3 deletes the page and lands on "Pages to review" with "Rotary evaporator was deleted."', async () => {
+      const deleted: string[] = [];
+      let reads = 0;
+      server.use(
+        meHandler(adminUser),
+        http.get(INSTRUMENT, () => {
+          reads += 1;
+          return deleted.length === 0
+            ? HttpResponse.json(publishedPageFixture)
+            : errorResponse(404, 'NOT_FOUND', 'Not found.');
+        }),
+        http.delete(ADMIN_INSTRUMENT, ({ params }) => {
+          deleted.push(String(params.slug));
+          return HttpResponse.json(deletedInstrumentFixture);
+        }),
+        reviewQueueHandler(reviewQueueFixture),
+      );
+      const { user, router, queryClient } = renderApp(PAGE);
+
+      await user.click(await screen.findByRole('button', { name: 'Delete page' }));
+      const confirmation = screen.getByRole('region', { name: `Delete ${rotavapContent.name}?` });
+      await user.click(within(confirmation).getByRole('button', { name: 'Delete page' }));
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Pages to review' }),
+      ).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe('/admin/review');
+      expect(screen.getByText('Rotary evaporator was deleted.')).toHaveAttribute('role', 'status');
+      expect(screen.queryByRole('link', { name: 'Open the public page' })).toBeNull();
+      expect(deleted).toEqual([publishedPageFixture.slug]);
+      // The deleted page is no longer cached, and it was not read again on the way out.
+      expect(queryClient.getQueryData(['instruments', publishedPageFixture.slug])).toBeUndefined();
+      expect(reads).toBe(1);
+    });
   });
 });

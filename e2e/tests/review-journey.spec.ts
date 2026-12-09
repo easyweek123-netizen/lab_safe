@@ -23,6 +23,7 @@ import {
 import {
   approveFromPreview,
   expectedSlug,
+  expectPhotoLoaded,
   openReviewQueue,
   openReviewSubmission,
   rejectFromPreview,
@@ -226,10 +227,9 @@ test('S04.3 AC11 AC9 submit → preview → reject with the note → "Rejected" 
     await visitor.goto(publicPath);
     await expect(visitor.getByRole('heading', { name, level: 1, exact: true })).toBeVisible();
     await expect(visitor.getByText(FIXED_SAFE_OPERATION, { exact: true })).toBeVisible();
-    await expect(visitor.getByRole('img', { name: `Photo of ${name}` })).toHaveAttribute(
-      'src',
-      new RegExp(`/api/photos/${newPhotoId}$`),
-    );
+    const publicPhoto = visitor.getByRole('img', { name: `Photo of ${name}` });
+    await expect(publicPhoto).toHaveAttribute('src', new RegExp(`/api/photos/${newPhotoId}$`));
+    await expectPhotoLoaded(publicPhoto);
     await expect(visitor.getByText(NOTE)).toHaveCount(0);
     const api = await anonymous.request.get(`/api/instruments/${slug}`);
     expect(api.status()).toBe(200);

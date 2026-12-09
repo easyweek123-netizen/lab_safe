@@ -161,10 +161,12 @@ describe('/api/submissions/:id', () => {
           {
             id: submission.id,
             name: 'Rotary evaporator',
+            kind: 'NEW',
             status: 'PENDING',
             submittedAt: submission.submittedAt,
             slug: null,
             reviewNote: null,
+            livePage: null,
           },
         ],
       });

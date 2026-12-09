@@ -39,6 +39,25 @@ describe('apiSend', () => {
     expect(seen).toEqual({ contentType: 'application/json', body: '{}' });
   });
 
+  it('S05.3 AC3 sends DELETE as JSON, so the origin check passes, and returns the validated response', async () => {
+    let seen: { method: string; contentType: string | null; body: string } | undefined;
+    server.use(
+      http.delete(URL_PATTERN, async ({ request }) => {
+        seen = {
+          method: request.method,
+          contentType: request.headers.get('content-type'),
+          body: await request.text(),
+        };
+        return HttpResponse.json(approvedUser);
+      }),
+    );
+
+    const result = await apiSend('DELETE', '/things', CurrentUser);
+
+    expect(result).toEqual(approvedUser);
+    expect(seen).toEqual({ method: 'DELETE', contentType: 'application/json', body: '{}' });
+  });
+
   it("S02.1 AC5 raises ApiError with the server's code and fields", async () => {
     server.use(
       http.post(URL_PATTERN, () =>

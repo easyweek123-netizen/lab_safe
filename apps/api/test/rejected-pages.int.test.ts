@@ -161,10 +161,12 @@ describe('Rejected pages: read the note, fix and resubmit (S04.3)', () => {
         {
           id: submission.id,
           name: 'Rotary evaporator',
+          kind: 'NEW',
           status: 'REJECTED',
           submittedAt: submission.submittedAt,
           slug: null,
           reviewNote: NOTE,
+          livePage: null,
         },
       ]);
     });
@@ -275,11 +277,13 @@ describe('Rejected pages: read the note, fix and resubmit (S04.3)', () => {
       expect(submissions).toEqual([
         {
           id: submission.id,
+          kind: 'NEW',
           name: 'Rotary evaporator',
           status: 'PENDING',
           submittedAt: body.submittedAt,
           slug: null,
           reviewNote: null,
+          livePage: null,
         },
       ]);
     });

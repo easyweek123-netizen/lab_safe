@@ -7,8 +7,9 @@ import type {
 } from '@labsafe/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, type EntityManager, type Repository } from 'typeorm';
+import { DataSource, type EntityManager, In, QueryFailedError, type Repository } from 'typeorm';
 import { AppException } from '../../common/app.exception';
+import { DeletionRequest } from '../instruments/deletion-request.entity';
 import { InstrumentRevision } from '../instruments/instrument-revision.entity';
 import { Instrument } from '../instruments/instrument.entity';
 import { RevisionHazard } from '../instruments/revision-hazard.entity';
@@ -18,12 +19,27 @@ import { PhotosService } from '../photos/photos.service';
 import {
   type SubmissionFields,
   toSubmissionResponse,
-  toSubmissionSummaryResponse,
+  toMySubmissionsResponse,
 } from './submission.response';
 
 /** The same messages as the shared schema's for these fields (S03.1 API contract). */
 const LAB_ROOM_MESSAGE = 'Choose a lab room';
 const PHOTO_MESSAGE = 'Upload a photo';
+
+/** S05.1 AC6, AC7. */
+const NOT_AUTHOR_MESSAGE = "Only the page's author can suggest an update.";
+const UPDATE_PENDING_MESSAGE = 'An update is awaiting review.';
+const UPDATE_REJECTED_MESSAGE = 'An update of this page was rejected. Fix it from My submissions.';
+
+/** The partial unique index of E05-D2: at most one open update per instrument. */
+const ONE_OPEN_UPDATE_INDEX = 'instrument_revisions_one_open_update_idx';
+
+/** True if `error` is the one-open-update index refusing a second open update (S05.1 AC6). */
+export function isOpenUpdateTaken(error: unknown): boolean {
+  if (!(error instanceof QueryFailedError)) return false;
+  const driverError = error.driverError as { code?: unknown; constraint?: unknown };
+  return driverError.code === '23505' && driverError.constraint === ONE_OPEN_UPDATE_INDEX;
+}
 
 /**
  * Submitted safety pages (tables `instruments`, `instrument_revisions`, `revision_hazards`,
@@ -77,25 +93,114 @@ export class SubmissionsService {
   }
 
   /**
-   * The caller's own submissions, newest first, in one query of five columns and the
-   * instrument's slug (joined, S04.2 AC10): never the content, the child rows or the photo bytes
-   * (S03.1 AC16). The mapper keeps the review note only for a rejected page (S04.3 AC4).
+   * Stores a parsed page of `user` as a new `UPDATE`, `PENDING` revision of the published
+   * instrument `slug`, with its hazard and PPE rows (S05.1 AC3). One transaction locks the
+   * instrument found by `slug` (`FOR UPDATE`; none, so also an unpublished page, is 404 AC7).
+   * Only its author may suggest, otherwise 403 `FORBIDDEN` (AC7). An `UPDATE` revision that is
+   * still `PENDING` or `REJECTED` is 409 `UPDATE_IN_PROGRESS` (AC6, R6); the lock makes two at
+   * once wait for each other, and the index of E05-D2 is the backstop, mapped to the same 409.
+   * Then S03.1's room and photo checks (AC4). The instrument's `slug` and live pointer are never
+   * written here.
+   */
+  async suggestUpdate(
+    slug: string,
+    user: CurrentUser,
+    content: SafetyPageContent,
+  ): Promise<Submission> {
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        const instrument = await manager.getRepository(Instrument).findOne({
+          select: { id: true, slug: true, createdBy: true },
+          where: { slug },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (instrument === null) {
+          throw notFound();
+        }
+        if (instrument.createdBy !== user.id) {
+          throw new AppException(403, 'FORBIDDEN', NOT_AUTHOR_MESSAGE);
+        }
+
+        const revisions = manager.getRepository(InstrumentRevision);
+        const open = await revisions.findOne({
+          select: { id: true, status: true },
+          where: {
+            instrumentId: instrument.id,
+            kind: 'UPDATE',
+            status: In(['PENDING', 'REJECTED']),
+          },
+        });
+        if (open !== null) {
+          throw updateInProgress(
+            open.status === 'REJECTED' ? UPDATE_REJECTED_MESSAGE : UPDATE_PENDING_MESSAGE,
+          );
+        }
+        await this.checkReferences(manager, user.id, content);
+
+        const revision = await revisions.save(
+          revisions.create({
+            instrumentId: instrument.id,
+            kind: 'UPDATE',
+            status: 'PENDING',
+            submittedBy: user.id,
+            submittedAt: new Date(),
+            ...contentColumns(content),
+          }),
+        );
+        const { hazards, protectiveEquipment } = await this.insertChildRows(
+          manager,
+          revision.id,
+          content,
+        );
+
+        this.logger.log(`Update revision ${revision.id} of instrument ${instrument.id} submitted.`);
+        // An update has no public address of its own (S05.1 AC3): `slug` is null while pending.
+        return toSubmissionResponse({ ...revision, hazards, protectiveEquipment }, user, null);
+      });
+    } catch (error) {
+      if (isOpenUpdateTaken(error)) {
+        throw updateInProgress(UPDATE_PENDING_MESSAGE);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The caller's own submissions, newest first, in one query of six columns, the instrument's
+   * slug and live pointer (joined, S04.2 AC10, S05.1 AC1) and the status and note of its deletion
+   * request (left-joined, S05.4 AC1, AC5): never the content, the child rows or the photo bytes
+   * (S03.1 AC16). The mapper keeps the review notes only for a rejected page or request (S04.3
+   * AC4) and builds `livePage` from these rows (E05-D3).
    */
   async listMine(userId: string): Promise<MySubmissions> {
-    const revisions = await this.revisions.find({
-      select: {
-        id: true,
-        name: true,
-        status: true,
-        submittedAt: true,
-        reviewNote: true,
-        instrument: { id: true, slug: true },
-      },
-      relations: { instrument: true },
-      where: { submittedBy: userId },
-      order: { submittedAt: 'DESC', id: 'DESC' },
-    });
-    return { submissions: revisions.map(toSubmissionSummaryResponse) };
+    const revisions = await this.revisions
+      .createQueryBuilder('revision')
+      .innerJoin('revision.instrument', 'instrument')
+      .leftJoinAndMapOne(
+        'instrument.deletionRequest',
+        DeletionRequest,
+        'deletionRequest',
+        'deletionRequest.instrument_id = instrument.id',
+      )
+      .select([
+        'revision.id',
+        'revision.kind',
+        'revision.name',
+        'revision.status',
+        'revision.submittedAt',
+        'revision.reviewNote',
+        'instrument.id',
+        'instrument.slug',
+        'instrument.publishedRevisionId',
+        'deletionRequest.id',
+        'deletionRequest.status',
+        'deletionRequest.reviewNote',
+      ])
+      .where('revision.submitted_by = :userId', { userId })
+      .orderBy('revision.submittedAt', 'DESC')
+      .addOrderBy('revision.id', 'DESC')
+      .getMany();
+    return toMySubmissionsResponse(revisions);
   }
 
   /**
@@ -294,6 +399,11 @@ function contentColumns(content: SafetyPageContent) {
     emergencyEquipment: content.emergencyEquipment,
     photoId: content.photoId,
   } satisfies Partial<InstrumentRevision>;
+}
+
+/** 409 `UPDATE_IN_PROGRESS`: the page already has an open update (S05.1 AC6). */
+function updateInProgress(message: string): AppException {
+  return new AppException(409, 'UPDATE_IN_PROGRESS', message);
 }
 
 /** The one answer to a missing submission and to one the caller may not see (E03-D4). */

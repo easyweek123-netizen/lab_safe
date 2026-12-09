@@ -22,6 +22,7 @@ import {
   approveFromPreview,
   approveThroughApi,
   expectedSlug,
+  expectPhotoLoaded,
   openReviewQueue,
   openReviewSubmission,
   reviewRow,
@@ -103,7 +104,7 @@ test('S04.2 AC15 AC5 a contributor submits → the admin approves from the previ
     await visitor.goto(publicPath);
     await expectPublicPage(visitor, name);
     await expect(banner(visitor).getByRole('link', { name: 'Log in' })).toBeVisible();
-    await expect(visitor.getByRole('img', { name: `Photo of ${name}` })).toBeVisible();
+    await expectPhotoLoaded(visitor.getByRole('img', { name: `Photo of ${name}` }));
     await expect(
       visitor.getByText(`Last approved ${today} by ${TEST_ADMIN.name}`, { exact: true }),
     ).toBeVisible();
@@ -130,7 +131,12 @@ test('S04.2 AC15 AC5 a contributor submits → the admin approves from the previ
   await expect(row).toHaveCount(1);
   await expect(row.getByText('Status: Approved', { exact: true })).toBeVisible();
   await expect(row.getByRole('link', { name, exact: true })).toHaveAttribute('href', publicPath);
-  await expect(row.getByRole('link')).toHaveCount(1);
+  // Besides the name, the live row's only link is "Suggest an update" (S05.1 AC1).
+  await expect(row.getByRole('link')).toHaveCount(2);
+  await expect(row.getByRole('link', { name: 'Suggest an update', exact: true })).toHaveAttribute(
+    'href',
+    `/contribute/suggest-update/${slug}`,
+  );
   expect(await hasNoHorizontalScroll(page)).toBe(true);
 
   await row.getByRole('link', { name, exact: true }).click();
@@ -172,7 +178,7 @@ test('S04.2 AC12 the address, the API and the photo answer "not found" while the
     expect(await approveThroughApi(submission.id)).toBe(slug);
     await visitor.goto(`/instruments/${slug}`);
     await expectPublicPage(visitor, name);
-    await expect(visitor.getByRole('img', { name: `Photo of ${name}` })).toBeVisible();
+    await expectPhotoLoaded(visitor.getByRole('img', { name: `Photo of ${name}` }));
     const api = await anonymous.request.get(`/api/instruments/${slug}`);
     expect(api.status()).toBe(200);
     expect(((await api.json()) as { slug: string }).slug).toBe(slug);

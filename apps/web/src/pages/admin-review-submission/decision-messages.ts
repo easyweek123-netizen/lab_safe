@@ -1,6 +1,8 @@
 import { ApiError } from '../../api/client';
+import { PAGE_DELETED_MESSAGE } from '../../components/safety-page-form/failure-messages';
 
-// The texts of a failed decision on the preview (S04.2 AC8, AC9, AC14; S04.3 AC2, AC3).
+// The texts of a failed decision on the preview (S04.2 AC8, AC9, AC14; S04.3 AC2, AC3; S05.2 AC10;
+// S05.3 AC5).
 
 /** A page that is no longer pending: a loaded preview, and the server's 409 `ALREADY_REVIEWED`. */
 export const ALREADY_REVIEWED_MESSAGE = 'This page has already been reviewed.';
@@ -18,6 +20,13 @@ export const DECISION_FORBIDDEN_MESSAGE = 'Only admins can review pages.';
 
 /** A 500, an answer outside the contract or anything else. */
 export const DECISION_FAILED_MESSAGE = 'Something went wrong on our side. Try again.';
+
+/**
+ * "Reload the page" after a 409 `SUBMISSION_CHANGED` failed (S05.2 AC10, S04.2 F3); the old
+ * preview is hidden, so it is never taken for the current version.
+ */
+export const RELOAD_FAILED_MESSAGE =
+  "Couldn't load the current version of this page. Check your connection and try again.";
 
 /** What the admin can do next after a failed decision. */
 export type DecisionFailureAction = 'back-to-queue' | 'reload' | null;
@@ -43,6 +52,9 @@ export function decisionFailure(error: unknown): {
       return { message: DECISION_SESSION_ENDED_MESSAGE, action: null };
     case 403:
       return { message: DECISION_FORBIDDEN_MESSAGE, action: null };
+    case 404:
+      // The page was deleted while the preview was open (S05.3 AC5); the same text as the form's.
+      return { message: PAGE_DELETED_MESSAGE, action: 'back-to-queue' };
     default:
       return { message: DECISION_FAILED_MESSAGE, action: null };
   }

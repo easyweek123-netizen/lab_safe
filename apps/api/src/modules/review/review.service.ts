@@ -1,13 +1,20 @@
-import type { ReviewDecision, ReviewQueue, ReviewSubmission } from '@labsafe/shared';
+import type {
+  ReviewDecision,
+  ReviewQueue,
+  ReviewQueueItem,
+  ReviewSubmission,
+} from '@labsafe/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, type Repository } from 'typeorm';
 import { AppException } from '../../common/app.exception';
+import { DeletionRequest } from '../instruments/deletion-request.entity';
 import { InstrumentRevision } from '../instruments/instrument-revision.entity';
 import { Instrument } from '../instruments/instrument.entity';
 import { nextFreeSlug, slugify } from '../instruments/slug';
 import {
   toApprovalDecisionResponse,
+  toDeletionRequestQueueItemResponse,
   toRejectionDecisionResponse,
   toReviewQueueItemResponse,
   toReviewSubmissionResponse,
@@ -19,6 +26,10 @@ import {
  */
 const SLUG_LOCK_KEY = '5503788329879364913';
 
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** The admin's review of submitted pages (E04 design "Flows", S04.1–S04.3). */
 @Injectable()
 export class ReviewService {
@@ -27,13 +38,17 @@ export class ReviewService {
   constructor(
     @InjectRepository(InstrumentRevision)
     private readonly revisions: Repository<InstrumentRevision>,
+    @InjectRepository(DeletionRequest)
+    private readonly deletionRequests: Repository<DeletionRequest>,
     private readonly dataSource: DataSource,
   ) {}
 
   /**
-   * Every `PENDING` revision, oldest `submitted_at` first, then by id, in one query that selects
-   * only the id, name, kind, date and the submitter's id and name: never the content, the photo
-   * or an email (S04.1 AC1). The `(status, submitted_at)` index comes with S04.2's migration.
+   * Every `PENDING` revision and every `PENDING` deletion request in one list, oldest first by
+   * `submitted_at` or `requested_at`, then by id (S04.1 AC1, S05.4 AC3). Two queries, each on its
+   * `(status, date)` index, merged in memory (E05 design "Performance"). They select only ids,
+   * names, kinds, dates and the submitter's or requester's id and name: never the content, the
+   * photo or an email. A request's name is its page's live version's.
    */
   async queue(): Promise<ReviewQueue> {
     const revisions = await this.revisions
@@ -45,12 +60,38 @@ export class ReviewService {
       .orderBy('revision.submitted_at', 'ASC')
       .addOrderBy('revision.id', 'ASC')
       .getMany();
-    return { items: revisions.map(toReviewQueueItemResponse) };
+    const requests = await this.deletionRequests
+      .createQueryBuilder('request')
+      .select(['request.id', 'request.requestedAt'])
+      .innerJoin('request.requester', 'requester')
+      .addSelect(['requester.id', 'requester.name'])
+      .innerJoin('request.instrument', 'instrument')
+      .addSelect(['instrument.id'])
+      .innerJoin('instrument.publishedRevision', 'live')
+      .addSelect(['live.id', 'live.name'])
+      .where('request.status = :status', { status: 'PENDING' })
+      .orderBy('request.requested_at', 'ASC')
+      .addOrderBy('request.id', 'ASC')
+      .getMany();
+
+    const items: ReviewQueueItem[] = [
+      ...revisions.map(toReviewQueueItemResponse),
+      ...requests.flatMap((request) => {
+        const live = request.instrument.publishedRevision;
+        return live === null ? [] : [toDeletionRequestQueueItemResponse(request, live.name)];
+      }),
+    ];
+    // ISO dates in UTC compare as strings; lowercase uuids compare as PostgreSQL orders them.
+    items.sort((a, b) =>
+      a.submittedAt === b.submittedAt ? compare(a.id, b.id) : compare(a.submittedAt, b.submittedAt),
+    );
+    return { items };
   }
 
   /**
    * Revision `id` of any status, with its hazard and PPE rows, its lab room and its submitter's
-   * id and name, in one query (S04.1 AC4); an unknown id is 404 `NOT_FOUND` (AC7).
+   * id and name, and only the slug of its instrument for `liveSlug` (S05.2 AC2), in one query
+   * (S04.1 AC4); an unknown id is 404 `NOT_FOUND` (AC7).
    */
   async read(id: string): Promise<ReviewSubmission> {
     const revision = await this.revisions
@@ -60,6 +101,8 @@ export class ReviewService {
       .innerJoinAndSelect('revision.labRoom', 'labRoom')
       .innerJoin('revision.submitter', 'submitter')
       .addSelect(['submitter.id', 'submitter.name'])
+      .innerJoin('revision.instrument', 'instrument')
+      .addSelect(['instrument.id', 'instrument.slug'])
       .where('revision.id = :id', { id })
       .getOne();
     if (revision === null) {

@@ -1,6 +1,6 @@
 ---
 status: approved
-updated: 2026-11-26
+updated: 2026-12-09
 ---
 
 # LabSafe PRD
@@ -126,17 +126,17 @@ Priority: MUST = built and accepted · SHOULD = only if time allows, via `/chang
 | --- | --- | --- | --- | --- |
 | US6 | Sign up and wait for approval | Contributor | MUST | After sign-up the user sees "waiting for approval" and cannot create pages until approved. A rejected account can never create content. |
 | US7 | Add a new safety page | Contributor | MUST | The form covers §4.1. Missing required fields are named. A submitted page shows as "pending" and is invisible to the public. |
-| US8 | Suggest an update | Contributor | MUST | The contributor edits a copy of the page. Students see the old version until approval, then the new version with a new approval date. |
-| US9 | See my submissions' status | Contributor | MUST | Lists every new page and update as pending, approved or rejected. A rejected item shows the admin's note and can be fixed and resubmitted. |
+| US8 | Suggest an update | Contributor (the page's author) | MUST | Only the contributor who posted the page can suggest an update. They edit a copy of the page. Students see the old version until approval, then the new version with a new approval date. An update that changes the name renames the original page. |
+| US9 | See my submissions' status | Contributor | MUST | Lists every new page, update and deletion request as pending, approved or rejected. A rejected item shows the admin's note; a rejected page or update can be fixed and resubmitted. An approved deletion request leaves the list with its page (US13). |
 
 **Admin**
 
 | ID | Requirement | Persona | Priority | Product-level acceptance |
 | --- | --- | --- | --- | --- |
 | US10 | Approve or reject sign-ups | Admin | MUST | A list of pending sign-ups; approve or reject each one. |
-| US11 | One list of pending pages and updates | Admin | MUST | Oldest first, each marked "new" or "update", with the contributor and the date. |
+| US11 | One list of pending pages, updates and deletion requests | Admin | MUST | Oldest first, each marked "new", "update" or "deletion request", with the contributor and the date. |
 | US12 | Preview, then approve or reject with a note | Admin | MUST | The preview looks exactly like the public page; for an update, the live version can be opened next to it. A rejection needs a note. Approval publishes immediately. |
-| US13 | Delete a page | Admin | MUST | After confirmation, the page is gone from search, its URL shows "not found", and the assistant no longer uses it. |
+| US13 | Delete a page | Admin, Contributor | MUST | Only a published page can be deleted, only by an admin, from the page itself or its row in any list of pages. After confirmation, the page is gone from search, its URL shows "not found", and the assistant no longer uses it. The page's author, if a contributor, can request deletion: the request appears in the admins' list (US11), the page stays public until an admin deletes it, and an admin can reject the request with a note. |
 | US14 | Make or remove admins | Admin | MUST | An approved contributor can be promoted and an admin demoted. The last admin cannot be demoted. |
 
 ### Rules
@@ -148,7 +148,7 @@ Priority: MUST = built and accepted · SHOULD = only if time allows, via `/chang
 | R3 | A page cannot be submitted incomplete | MUST | Every ✓ field in §4.1 is required. "No significant hazards" and "No PPE beyond standard lab attire" must be chosen explicitly. |
 | R4 | Fixed lists only | MUST | Hazards, PPE, pictograms, categories and rooms come only from §4.2. Free text is allowed only in the notes. Editing the lists in the app is OUT. |
 | R5 | Hazard level definitions | MUST | **High:** misuse can cause serious injury or death, or training is needed before first use (high voltage, cryogens, pressure vessels, class 3B/4 lasers, X-ray). **Medium:** misuse can cause an injury that needs first aid or medical care (hot surfaces, glass under vacuum, corrosive splashes). **Low:** minor risk with standard lab PPE. The definitions are shown next to the field. A page with training required cannot be Low. |
-| R6 | At most one pending update per page | MUST | While an update is pending, others see "an update is awaiting review" and cannot start another one. |
+| R6 | At most one pending update per page | MUST | While an update is pending, its author can keep changing it, and an admin who opens it always sees the latest version. No second update of the page can be started. |
 
 ### Non-functional
 
@@ -157,7 +157,7 @@ Priority: MUST = built and accepted · SHOULD = only if time allows, via `/chang
 | NFR1 | Speed: from search to page fully shown ≤ 3 s, and results ≤ 1 s (p95) | MUST | M1 and M2 met |
 | NFR2 | Mobile: usable at 375 px wide, with no horizontal scrolling | MUST | Browser tests run at 375 px and at desktop width |
 | NFR3 | Accessibility: WCAG 2.1 AA basics; hazard information never by colour alone | MUST | M5 met; pictograms have alt text |
-| NFR4 | Security: hashed passwords; every role check on the server; contributors edit only their own drafts | MUST | Tests show that students, pending contributors and contributors are refused every admin action and every action on someone else's draft |
+| NFR4 | Security: hashed passwords; every role check on the server; contributors edit only their own drafts, and suggest updates or request deletion only for pages they posted | MUST | Tests show that students, pending contributors and contributors are refused every admin action, every action on someone else's draft, and every update or deletion request for a page someone else posted |
 | NFR5 | Privacy (GDPR): accounts store only name, email and password hash; no tracking cookies | MUST | Only strictly necessary cookies; no other personal data stored |
 | NFR6 | Interface in English | MUST | All text is English |
 
@@ -196,6 +196,8 @@ Priority: MUST = built and accepted · SHOULD = only if time allows, via `/chang
 - A page has more structure than brief §5: training required, a note per hazard, optional GHS pictograms, a note per PPE item, the emergency phone number and the emergency equipment locations.
 - New rules R3 to R6.
 - Search also matches manufacturer and model.
+- Only the page's author can suggest an update (US8). The brief has contributors who "add and update safety pages" and suggest an update "to an existing page". Decided by the user on 2026-11-26.
+- A contributor can request the deletion of their own page; only an admin deletes (US13). The brief has only admins deleting. Decided by the user on 2026-11-26.
 
 **Assumptions**
 
@@ -278,6 +280,32 @@ Priority: MUST = built and accepted · SHOULD = only if time allows, via `/chang
 - **Known gaps (all minor):** S04.1 F1 (an unused label helper), F2 (the e2e photo check also passes on a broken image), B1 (an unknown preview id shows "Loading…" for about 1 s); S04.2 F1 (an out-of-date code comment), F3 (if "Reload the page" itself fails, the old preview stays with no message); S04.3 F1 (a rejection that arrives while the author has the edit form open stays hidden, and saving resubmits and clears the note unseen), B1 (an old confirmation on `/contribute` survives a reload); S04.4 F1 (focus leaves "Change photo" during an upload), F2 (a photo message can be announced twice). S04.2 F2 and S04.3 F2 were fixed at `/complete-epic`.
 - **Waiting on the user:** S03.1 AC17 still quotes the two old texts ("…check your connection and submit again." and "…then submit again here."), which E04 C18 replaced with "try again". The app and its tests follow C18; the AC is frozen, so it stays as it is unless you approve updating its two texts to the C18 wording. S03.3 F1 (the AC3 wording, from E03) is still waiting too.
 
+### E05 · 2026-12-09 · GREEN
+
+- **US8** (suggest an update): met, as changed on 2026-11-26. Only the page's author (the account that submitted its first version) gets "Suggest an update", on their published row in "My submissions". It opens the form filled in with every live field and the photo, under the same R3, R4 and R5 checks. Students keep the old text, photo and "Last approved" line until approval, then see the new version with today's date and the approving admin. A rename renames the original page at the same address, and no second page exists. Everyone else is refused on the server: anonymous 401, pending and rejected 403, another contributor and an admin who didn't post the page 403. Evidence: S05.1 AC1–AC4, AC7, AC8, AC10, AC11; S05.2 AC7, AC8, AC11; `suggest-update.int.test.ts`, `update-review.int.test.ts`; `e2e/tests/suggest-update.spec.ts`, `update-journey.spec.ts` at 1280 px and 375 px; S05.1 and S05.2 qa.md run 1 PASS; epic C1, C2, C5, C10, C11.
+- **R6** (at most one pending update per page): met, as changed on 2026-11-26. "Suggest an update" opens the author's pending update (or the fix form of a rejected one) instead of a new copy. The author can keep changing it, and an admin who opens it sees the latest version; an admin with an older preview is refused with "This page changed since you opened it. Review it again." A second update is refused with "An update is awaiting review." and nothing is stored; of two at the same moment exactly one is accepted. Evidence: S05.1 AC5, AC6; S05.2 AC4; epic C4, C5.
+- **US13** (delete a page): met, as changed on 2026-11-26, for everything that exists today. Only an approved admin deletes, only a published page, after a confirmation naming it, from the public page, from their own published row in "My submissions" and from a deletion request. Afterwards the address, the API and the photo of every version answer "not found" to everyone, and the page, its update and its request leave "Pages to review" and "My submissions"; a pending update of it can no longer be previewed, approved, rejected, changed or resubmitted. The contributor author can request deletion: the page stays public and unchanged, the request is listed in "Pages to review", and an admin deletes the page or rejects the request with a note. Every non-admin is refused delete (anonymous 401; pending, rejected, a contributor and the page's own author 403). "Gone from search", "the assistant no longer uses it" and "Delete page" in each search result row are vacuous until search and the assistant exist: **E06 and E07 must prove them** against a deleted page. Evidence: S05.3 AC1–AC9; S05.4 AC1–AC11; `delete-page.int.test.ts`, `request-deletion.int.test.ts`, `admin-deletion-requests.int.test.ts`; `e2e/tests/delete-page.spec.ts`, `deletion-request.spec.ts` at 1280 px and 375 px; S05.3 and S05.4 qa.md run 1 PASS; epic C12–C15.
+- **US11** (one list), **US12** (preview with the live version) and **US9** (my submissions' status): stay met, now for the new parts too. Updates are marked "Update" and deletion requests "Deletion request" in the same oldest-first list (S05.2 AC1, S05.4 AC3); the update's preview can show the live version next to it, also at 375 px (S05.2 AC2, AC11); "My submissions" lists updates as Pending, Approved or Rejected with the note and fix-and-resubmit, and deletion requests as "Deletion requested" or "Deletion request rejected" with the note; an approved deletion leaves the list with its page (S05.2 AC3, AC4; S05.4 AC1, AC5, AC6). Epic C6–C8, C14, C15.
+- **NFR4** (security): stays met, now for the new parts. Suggesting an update and requesting deletion refuse everyone who didn't post the page; delete and every admin action on updates and deletion requests refuse every non-admin, also the page's author; someone else's pending or rejected update and its photo answer "not found" to an anonymous visitor, a pending account, a rejected account and another contributor, and an admin can read but not change it. Evidence: S05.1 AC7, AC9; S05.2 AC6, AC9; S05.3 AC1, AC6; S05.4 AC7, AC8; epic C16, C17.
+- **R1** (nothing published without approval): **still partly met, not counted.** The E05 part is proven: text and a photo that exist only in a pending or rejected update never reach the public page, its API answer or a public photo address; the replaced photo is "not found" after approval; a page with a deletion request answers byte for byte the same; a deleted page is "not found" everywhere. Open: search (E06) and the assistant (E07), which must test against a pending update of a live page and a deleted page. Evidence: S05.1 AC8; S05.2 AC6, AC7; S05.3 AC4; S05.4 AC2; epic C3, C10, C12.
+- **M3** (0 leaks): measured for the E05 part, 0 leaks (evidence as R1). Search and the assistant remain.
+- **NFR2** (cross-cutting): "My submissions" with its row actions, the suggest form, the update preview with the live version, the deletion request page and both confirmations have no sideways scrolling at 375 px; `pnpm e2e` runs the update, delete and deletion-request journeys at both widths. Epic C20.
+- **NFR5** (cross-cutting): the public page carries no sign of a pending update or deletion request (S05.1 AC8, S05.4 AC2).
+- **NFR6** (cross-cutting): all new text is English (story "UI states" tables, QA runs).
+- **M1, M2, M4–M6:** none due in E05.
+- **E04 gaps fixed or closed:** S04.2 F3 fixed (a failed "Reload the page" now says so, with "Try again"; S05.2 AC10, epic C18); S04.1 F2 fixed (photo checks fail on a broken image; S05.1 F1, epic C19); S04.3 F1 closed as intended behaviour by the user's decision that a save always goes to the admin (epic open question 9, C9).
+- **Checks (2026-12-09):** `pnpm verify` pass (shared 214, API unit 141, web 508, API integration 546), `pnpm e2e` 92 passed (46 at 1280 px, 46 at 375 px), docs-check OK; architect Verification **GREEN**; story reviews APPROVE (S05.1 and S05.4 after one major finding each, fixed); all 21 epic criteria ticked in [epic.md](../epics/E05-updates-deletion/epic.md). Migrations `1795702553949-AddOneOpenUpdateIndex` and `1795722427001-CreateDeletionRequests` approved by the user and run on the development database.
+- **Known gaps (all minor):** S05.1 F2 (no test that the public page has no "Suggest an update"); S05.2 F1 (the admin preview doesn't refresh on reconnect; the admin presses Retry); S05.3 F1 (a delete racing a hand-written save that reuses the deleted page's photo can give one 500; data stays whole), B1 (a harmless console 404 after deleting), B2 (Escape closes the delete confirmation only while focus is inside it); S05.4 F2 (a stale code comment on `Instrument.publishedRevision`). S05.1 F3 and S05.3 F2 were fixed at `/complete-epic`.
+- **Waiting on the user:** the E05 readings still marked open in the [epic's open questions](../epics/E05-updates-deletion/epic.md#open-questions): 1 (should admins also suggest updates to any page?), 2 (a renamed page keeps its address), 4 (a deleted page's entries leave "My submissions" with no explanation), 6 (is a separate admin list of all published pages wanted?) and 12 (may other contributors request deletion?). The app follows the chosen option in each. S03.1 AC17 and S03.3 F1 are still waiting too.
+
 ## 9. Changes
 
-*(empty; applied change requests are listed here)*
+- 2026-11-26 · E05 `/design-epic` revision · **approved by the user**, who asked to "update requirements". Their words: "1- Only contributor who posted can suggest an update 2- We rename the original page 3- Only published page can be deleted by admin. If contrinutor delete, request goes to admin 4- These controls should be visible with each preview for published guideline. Like a button to delete only for admins in each row […] 7- Lets simplify this. When author submit a form, admin gets a new request with updates. General feedback on R6: Contributor should be able to update page while request is pending and Admin will see updated request whenever they open the request."
+  - **US8:** only the page's author can suggest an update; a rename renames the original page.
+  - **R6:** the author can keep changing a pending update, and the admin sees the latest version. It was "others see 'an update is awaiting review' and cannot start another one".
+  - **US13:** only published pages can be deleted, only by admins, from the page or its row in any list. A contributor author can request deletion, which goes to the admins' list.
+  - **US11** and **US9** add deletion requests. **NFR4** adds updates and deletion requests only for one's own pages.
+  - Two deliberate differences from the brief were added to §7.
+  - Before and after wording, and the product-manager's readings still waiting for the user's confirmation (admins updating any page, the address after a rename, which rows, who may request deletion), are in [E05 epic.md](../epics/E05-updates-deletion/epic.md#requirement-changes) "Requirement changes" and open questions 1, 2, 6 and 12.
+  - US9, US11 and NFR4 stay accepted from E04 for their earlier parts. E05 must prove the new parts.
+- 2026-12-09 · E05 `/complete-epic` · acceptance-log entry E05 (GREEN) added. The wording of US8, US9, US11, US13, R6 and NFR4 in §4.3 was checked against the "After" column of the [E05 requirement changes](../epics/E05-updates-deletion/epic.md#requirement-changes) and already matches; no further wording change. US8, US13 and R6 are accepted; US9, US11, US12 and NFR4 are proven for their new parts.

@@ -25,6 +25,10 @@ export const ErrorCode = z.enum([
   // S04.2: approve a page that is no longer pending; approve a version the author has replaced.
   'ALREADY_REVIEWED',
   'SUBMISSION_CHANGED',
+  // S05.1: suggest an update of a page that already has an open (pending or rejected) update.
+  'UPDATE_IN_PROGRESS',
+  // S05.4: request deletion of a page that already has a pending deletion request.
+  'DELETION_ALREADY_REQUESTED',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 

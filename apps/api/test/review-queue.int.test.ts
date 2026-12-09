@@ -11,7 +11,7 @@ import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createSignedInUser } from './auth-helpers';
 import { createTestApp, resetTables } from './helpers';
-import { firstLabRoomId, insertPhoto, validPage } from './page-helpers';
+import { firstLabRoomId, insertPhoto, publishPage, validPage } from './page-helpers';
 
 const UNKNOWN_ID = '5c1f3d2e-8b7a-4c6d-9e0f-1a2b3c4d5e6f';
 
@@ -199,6 +199,66 @@ describe('/api/admin/review-queue and /api/admin/submissions/:id', () => {
       });
     });
 
+    it('S05.4 AC3 lists new pages, updates and deletion requests in one list by date, then id', async () => {
+      const live = await publishPage(app, author, admin.cookie, { name: 'Rotary evaporator' });
+      const photoId = await insertPhoto(app, author.id);
+      const updated = await http()
+        .post(`/api/instruments/${live.slug}/updates`)
+        .set('Cookie', author.cookie)
+        .send({ ...validPage({ photoId, labRoomId }), name: 'Rotary evaporator R-300' });
+      expect(updated.status).toBe(201);
+      const update = Submission.parse(updated.body);
+      const requested = await http()
+        .post(`/api/instruments/${live.slug}/deletion-request`)
+        .set('Content-Type', 'application/json')
+        .set('Cookie', author.cookie);
+      expect(requested.status).toBe(201);
+      const requestId = (requested.body as { id: string }).id;
+      const fresh = await submitPage(other, 'Centrifuge');
+      const tied = await submitPage(other, 'Fume hood');
+      const rejectedRequest = await publishPage(app, other, admin.cookie, { name: 'Oven' });
+      const otherRequest = await http()
+        .post(`/api/instruments/${rejectedRequest.slug}/deletion-request`)
+        .set('Content-Type', 'application/json')
+        .set('Cookie', other.cookie);
+      expect(otherRequest.status).toBe(201);
+      await dataSource.query(
+        `UPDATE deletion_requests
+            SET status = 'REJECTED', reviewed_by = $2, reviewed_at = now(), review_note = 'Still used.'
+          WHERE id = $1`,
+        [(otherRequest.body as { id: string }).id, admin.id],
+      );
+
+      const at = '2026-11-24T10:00:00.000Z';
+      await setSubmittedAt(update.id, '2026-11-25T10:00:00.000Z');
+      await setSubmittedAt(fresh.id, '2026-11-23T10:00:00.000Z');
+      await setSubmittedAt(tied.id, at);
+      await dataSource.query('UPDATE deletion_requests SET requested_at = $2 WHERE id = $1', [
+        requestId,
+        at,
+      ]);
+
+      const response = await queue(admin.cookie);
+
+      expect(response.status).toBe(200);
+      const items = ReviewQueue.parse(response.body).items;
+      const [firstTied, secondTied] = [tied.id, requestId].sort();
+      expect(items.map((item) => item.id)).toEqual([fresh.id, firstTied, secondTied, update.id]);
+      expect(items.find((item) => item.id === requestId)).toEqual({
+        id: requestId,
+        name: 'Rotary evaporator',
+        kind: 'DELETION_REQUEST',
+        submittedBy: { id: author.id, name: 'Ada Author' },
+        submittedAt: at,
+      });
+      expect(items.find((item) => item.id === update.id)?.kind).toBe('UPDATE');
+      expect(items.find((item) => item.id === fresh.id)?.kind).toBe('NEW');
+      const text = JSON.stringify(response.body);
+      expect(text).not.toContain('author@lab.test');
+      expect(text).not.toContain('Removes solvents');
+      expect(text).not.toContain(live.photoId);
+    });
+
     it('S04.1 AC1 answers an empty list when no page is pending', async () => {
       const response = await queue(admin.cookie);
 
@@ -225,6 +285,7 @@ describe('/api/admin/review-queue and /api/admin/submissions/:id', () => {
         submittedAt: submission.submittedAt,
         submittedBy: { id: author.id, name: 'Ada Author' },
         version: 1,
+        liveSlug: null,
         page: {
           content: submission.content,
           labRoom: { id: room!.id, code: room!.code, name: room!.name },
@@ -275,6 +336,62 @@ describe('/api/admin/review-queue and /api/admin/submissions/:id', () => {
       const doneResponse = await preview(admin.cookie, done.id);
       expect(doneResponse.status).toBe(200);
       expect(ReviewSubmission.parse(doneResponse.body).status).toBe('REJECTED');
+    });
+  });
+
+  describe('GET /api/admin/submissions/:id liveSlug', () => {
+    /** Suggests an update of the live page at `slug` as `user` and returns it. */
+    async function suggestUpdate(user: SignedIn, slug: string): Promise<Submission> {
+      const photoId = await insertPhoto(app, user.id);
+      const response = await http()
+        .post(`/api/instruments/${slug}/updates`)
+        .set('Cookie', user.cookie)
+        .send({ ...validPage({ photoId, labRoomId }), name: 'Rotary evaporator R-300' });
+      expect(response.status).toBe(201);
+      return Submission.parse(response.body);
+    }
+
+    it('S05.2 AC2 answers the live slug for a pending update and null for a pending new page', async () => {
+      const live = await publishPage(app, author, admin.cookie, { name: 'Rotary evaporator' });
+      const update = await suggestUpdate(author, live.slug);
+      const fresh = await submitPage(other, 'Centrifuge');
+
+      const updateResponse = await preview(admin.cookie, update.id);
+      expect(updateResponse.status).toBe(200);
+      const updateBody = ReviewSubmission.parse(updateResponse.body);
+      expect(updateBody.kind).toBe('UPDATE');
+      expect(updateBody.liveSlug).toBe('rotary-evaporator');
+      expect(updateBody.page.content.name).toBe('Rotary evaporator R-300');
+
+      const freshResponse = await preview(admin.cookie, fresh.id);
+      expect(freshResponse.status).toBe(200);
+      const freshBody = ReviewSubmission.parse(freshResponse.body);
+      expect(freshBody.kind).toBe('NEW');
+      expect(freshBody.liveSlug).toBeNull();
+    });
+
+    it('S05.2 AC2 answers null for an approved new page and the live slug for an approved update', async () => {
+      const live = await publishPage(app, author, admin.cookie, { name: 'Rotary evaporator' });
+      const update = await suggestUpdate(author, live.slug);
+      const approved = await http()
+        .post(`/api/admin/submissions/${update.id}/approve`)
+        .set('Cookie', admin.cookie)
+        .send({ version: 1 });
+      expect(approved.status).toBe(200);
+
+      const newResponse = await preview(admin.cookie, live.revisionId);
+      expect(newResponse.status).toBe(200);
+      const newBody = ReviewSubmission.parse(newResponse.body);
+      expect(newBody).toMatchObject({ kind: 'NEW', status: 'APPROVED', liveSlug: null });
+
+      const updateResponse = await preview(admin.cookie, update.id);
+      expect(updateResponse.status).toBe(200);
+      const updateBody = ReviewSubmission.parse(updateResponse.body);
+      expect(updateBody).toMatchObject({
+        kind: 'UPDATE',
+        status: 'APPROVED',
+        liveSlug: 'rotary-evaporator',
+      });
     });
   });
 

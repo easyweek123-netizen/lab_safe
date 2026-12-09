@@ -11,13 +11,15 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { User } from '../users/user.entity';
+import type { DeletionRequest } from './deletion-request.entity';
 import { InstrumentRevision } from './instrument-revision.entity';
 
 /**
  * One instrument's identity (table `instruments`, design doc §3). Mirrors the
  * `CreateSafetyPageTables` and `AddReviewAndPublishing` migrations exactly, including the
  * constraint names. E03 stores only who created it (decision E03-D6); E04 adds the public address
- * `slug` and the pointer `published_revision_id` (E04 design "Data models"), E05 `deleted_at`.
+ * `slug` and the pointer `published_revision_id` (E04 design "Data models"). E05 adds no
+ * `deleted_at`: deleting a page removes its rows (E05-D1), its deletion request with them (E05-D4).
  */
 @Entity({ name: 'instruments' })
 @Unique('instruments_slug_key', ['slug'])
@@ -60,6 +62,12 @@ export class Instrument {
     { name: 'published_revision_id', referencedColumnName: 'id' },
   ])
   publishedRevision!: Relation<InstrumentRevision> | null;
+
+  /**
+   * Not a column: a query that joins the instrument's deletion request with `leftJoinAndMapOne`
+   * puts it here (S05.4, "My submissions"); the request's key is on `deletion_requests`.
+   */
+  deletionRequest?: Relation<DeletionRequest> | null;
 
   @CreateDateColumn({ type: 'timestamptz', name: 'created_at' })
   createdAt!: Date;

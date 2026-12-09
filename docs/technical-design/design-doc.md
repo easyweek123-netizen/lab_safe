@@ -1,6 +1,6 @@
 ---
 status: approved
-updated: 2026-11-26
+updated: 2026-12-09
 ---
 
 # LabSafe design doc
@@ -58,7 +58,7 @@ The epic that sets up the code writes the detailed rules into `apps/api/CLAUDE.m
  └─ published_revision_id ──────────► REVISION 3  (APPROVED)   ◄── what students see
     REVISION 1  (APPROVED, older)
     REVISION 2  (REJECTED, with the admin's note)
-    REVISION 4  (PENDING update)      ◄── only the contributor and admins see this
+    REVISION 4  (PENDING update)      ◄── only the page's author and admins see this
 ```
 
 ```mermaid
@@ -71,6 +71,8 @@ erDiagram
   instrument_revisions ||--o{ revision_protective_equipment : "lists protective equipment"
   instrument_revisions }o--|| photos : "shows"
   instrument_revisions }o--|| lab_rooms : "is located in"
+  instruments ||--o| deletion_requests : "may have one"
+  users ||--o{ deletion_requests : "requests"
 
   users {
     uuid id PK
@@ -90,8 +92,7 @@ erDiagram
     uuid id PK
     text slug UK "set at first approval (E04), then never changes"
     uuid published_revision_id FK "empty until first approval"
-    uuid created_by FK
-    timestamptz deleted_at "set when an admin deletes"
+    uuid created_by FK "the page's author (E05-D3)"
   }
   instrument_revisions {
     uuid id PK
@@ -130,6 +131,16 @@ erDiagram
     text content_type
     bytea bytes
   }
+  deletion_requests {
+    uuid id PK
+    uuid instrument_id FK, UK "ON DELETE CASCADE"
+    uuid requested_by FK
+    timestamptz requested_at
+    text status "PENDING or REJECTED"
+    uuid reviewed_by FK
+    timestamptz reviewed_at
+    text review_note "REJECTED only"
+  }
   lab_rooms {
     uuid id PK
     text code UK
@@ -150,10 +161,11 @@ erDiagram
 | `users` | One account | email (unique, case-insensitive), name, password_hash, role, status |
 | `sessions` | One logged-in browser | token_hash (unique), user_id, expires_at |
 | `lab_rooms` | One room of the lab | code, name. Filled in by a migration with placeholder rooms (PRD §7) |
-| `instruments` | One instrument's identity | slug (empty until the first approval, then never changes; lowercase with hyphens, unique, `-2`, `-3` … for a taken name; E03-D3, E04-D3), published_revision_id (set together with slug), created_by, deleted_at |
+| `instruments` | One instrument's identity | slug (empty until the first approval, then never changes; lowercase with hyphens, unique, `-2`, `-3` … for a taken name; E03-D3, E04-D3), published_revision_id (set together with slug), created_by (the page's author, the only account that may suggest an update or request deletion; E05-D3). No `deleted_at`: a deleted page's rows are removed (E05-D1) |
 | `instrument_revisions` | One version of a safety page | *Workflow:* instrument_id, kind, status, submitted_by, submitted_at, reviewed_by, reviewed_at, review_note (only on a REJECTED revision), version (the admin approves the version they saw; E04-D2). *Content:* every field from PRD §4.1, listed in the next table |
 | `revision_hazards` | One hazard on one version | revision_id, hazard_type, note |
 | `revision_protective_equipment` | One protective-equipment item on one version | revision_id, equipment_item, note |
+| `deletion_requests` | The author's request to delete one published page (E05-D4) | instrument_id (unique; the row goes with its instrument, `ON DELETE CASCADE`), requested_by, requested_at, status (PENDING or REJECTED), reviewed_by, reviewed_at, review_note (only on a REJECTED request), created_at, updated_at. One row per page, reused when the author asks again |
 | `photos` | One uploaded photo | owner_id, content_type, bytes (the re-encoded image), width, height |
 | `assistant_usage` | The assistant message count for one hour | hour_bucket (the UTC hour), message_count |
 
@@ -175,13 +187,13 @@ erDiagram
 | photo_id | Photo | |
 | search_vector | (none) | Computed by the database for the assistant's full-text search; added by E06/E07, not by E03 |
 
-Hazards and protective equipment get their own tables because students filter by them (US2). Emergency equipment is only displayed, so a JSON object is enough. Each epic's migration adds only the columns that epic writes (E03-D6): E03 created `photos`, `instruments` (without `slug`, `published_revision_id` and `deleted_at`), `instrument_revisions` (without the review columns and `search_vector`) and the two child tables. E04 added `slug` and `published_revision_id`, and `reviewed_by`, `reviewed_at`, `review_note` and `version` with the review CHECK (PENDING has no reviewer, date or note; APPROVED has reviewer and date; REJECTED also a non-blank note).
+Hazards and protective equipment get their own tables because students filter by them (US2). Emergency equipment is only displayed, so a JSON object is enough. Each epic's migration adds only the columns that epic writes (E03-D6): E03 created `photos`, `instruments` (without `slug` and `published_revision_id`), `instrument_revisions` (without the review columns and `search_vector`) and the two child tables. E04 added `slug` and `published_revision_id`, and `reviewed_by`, `reviewed_at`, `review_note` and `version` with the review CHECK (PENDING has no reviewer, date or note; APPROVED has reviewer and date; REJECTED also a non-blank note). E05 added the index `instrument_revisions_one_open_update_idx` (I3) and the table `deletion_requests` with the same review CHECK shape (without APPROVED) and an index on `(status, requested_at)` for the queue; it added no `deleted_at` (E05-D1).
 
 | # | Invariant | Requirement | Enforced by |
 | --- | --- | --- | --- |
-| I1 | The public sees only the published revision of a non-deleted instrument | R1, US8, US13 | All public reads go through `PublishedInstrumentsQuery`; integration tests act as an anonymous visitor (M3) |
+| I1 | The public sees only the published revision of an instrument; a deleted instrument no longer exists | R1, US8, US13 | All public reads go through `PublishedInstrumentsQuery`; deleting removes the instrument, every revision with its child rows, its deletion request and the photos no remaining revision shows, in one transaction (E05-D1), so no read path needs a "deleted" filter; integration tests act as an anonymous visitor (M3) |
 | I2 | A published revision belongs to its instrument and is APPROVED | R1 | Composite foreign key `instruments (id, published_revision_id) → instrument_revisions (instrument_id, id)`; CHECK: slug and pointer both set or both empty; the approve transaction locks the revision, checks it is PENDING in the version the admin saw, and sets the status and the pointer together; `PublishedInstrumentsQuery` also filters APPROVED |
-| I3 | At most one PENDING revision per instrument | R6 | Partial unique index on `instrument_revisions(instrument_id) WHERE status = 'PENDING'` |
+| I3 | At most one open (PENDING or REJECTED) UPDATE revision per instrument | R6 | `SubmissionsService.suggestUpdate` checks under the instrument's row lock (409 `UPDATE_IN_PROGRESS`); the partial unique index `instrument_revisions_one_open_update_idx` on `instrument_revisions(instrument_id) WHERE kind = 'UPDATE' AND status IN ('PENDING', 'REJECTED')` is the backstop, its 23505 mapped to the same 409 (E05-D2). A page's first (NEW) revision is not limited by it |
 | I4 | A submitted page has every required field | R3 | The shared Zod `SafetyPageContent` schema, for create and edit (lists every missing field, including "hazards ≥ 1 or no_significant_hazards, not both" and the same for protective equipment with standard_lab_attire_only); the service writes the revision and its child rows from the parsed body in one transaction; NOT NULL and non-empty CHECKs, and the training and emergency-equipment CHECKs |
 | I5 | List values come only from the fixed lists | R4 | Constants in `packages/shared`; CHECK (value IN …) constraints generated from the same constants; lab rooms through a foreign key |
 | I6 | Training required ⇒ hazard level is not LOW | R5 | Table CHECK constraint plus a Zod refinement |
@@ -189,7 +201,9 @@ Hazards and protective equipment get their own tables because students filter by
 | I8 | Only approved contributors and admins write content | US6, NFR4 | A guard that loads the user from the session on every request, so a new status or role takes effect immediately |
 | I9 | A contributor edits only their own PENDING or REJECTED revisions | NFR4, US9 | A service check (`submitted_by = me`) under a row lock, returning 404 otherwise; the author of an APPROVED revision gets 409 `ALREADY_REVIEWED` (E04-D8); saving a REJECTED one resubmits it |
 | I10 | AI messages per UTC hour never exceed the limit | R2 | An atomic `INSERT … ON CONFLICT DO UPDATE … WHERE message_count < limit RETURNING`; no row returned means the limit is reached |
-| I11 | A photo is served only when its revision is published, or to its owner or an admin | R1 | A check in `PhotosService` before any bytes are streamed, asking `PublishedInstrumentsQuery` whether the photo is a published revision's; a replaced photo stays private (E04-D7) |
+| I11 | A photo is served only when its revision is published, or to its owner or an admin | R1 | A check in `PhotosService` before any bytes are streamed, asking `PublishedInstrumentsQuery` whether the photo is a published revision's; a replaced photo stays private (E04-D7), also after an approved update |
+| I12 | Only the page's author suggests an update; only a contributor author requests deletion, with at most one pending request | US8, US13, NFR4 | A check of `instruments.created_by` (and, for a request, role CONTRIBUTOR) under the instrument's row lock (403 `FORBIDDEN` otherwise, since the page is public; someone else's update stays 404); a PENDING request gives 409 `DELETION_ALREADY_REQUESTED`; the unique `deletion_requests.instrument_id` is the backstop |
+| I13 | No deadlock between approve, delete, suggest and request | US8, US13 | Lock order: an instrument's revisions, then the instrument (approve, delete); suggest and request lock only the instrument; `PUT` and reject lock only their own row (E05-D6) |
 
 ## 4. API surface
 
@@ -220,8 +234,9 @@ Everything is under `/api`. **Who may call:** Public = anyone; Signed-in = any s
 | --- | --- | --- | --- | --- |
 | POST | /photos | Contributor | Upload a photo (≤ 5 MB, JPEG or PNG; multipart field `photo`) → `{id, width, height}` | US7 |
 | POST | /submissions | Contributor | New page, submitted as PENDING | US7, R3 |
-| POST | /instruments/:slug/updates | Contributor | Suggest an update (a new PENDING revision) | US8, R6 |
-| GET | /submissions/mine | Contributor | My submissions with status and note | US9 |
+| POST | /instruments/:slug/updates | Contributor | Suggest an update: a new PENDING `UPDATE` revision. Only the page's author (403 `FORBIDDEN` otherwise); 404 for a page that isn't published; 409 `UPDATE_IN_PROGRESS` while an update is PENDING or REJECTED (I3, I12) | US8, R6 |
+| POST | /instruments/:slug/deletion-request | Contributor | Request deletion of a published page → `DeletionRequest`. Only the page's author with role CONTRIBUTOR (403 `FORBIDDEN` otherwise; an admin deletes directly); 409 `DELETION_ALREADY_REQUESTED` while one is PENDING; a rejected request is reused (I12, E05-D4) | US13 |
+| GET | /submissions/mine | Contributor | My submissions with status and note; each row has `kind`, and the row of the live version has `livePage` (the open update and the deletion request, E05-D3) | US9 |
 | GET | /submissions/:id | Public* | One submission (*the service allows the author and approved admins; everyone else gets 404, E03-D4) | US7, US9, US12 |
 | PUT | /submissions/:id | Public* | Edit a PENDING revision (E03), or resubmit a REJECTED one: PENDING again with a new `submitted_at` and the note cleared (E04-D5) (*the service allows only the approved author, I9; the author of an APPROVED revision gets 409 `ALREADY_REVIEWED`; everyone else, admins included, gets 404, E03-D4) | US7, US9 |
 
@@ -233,11 +248,13 @@ Everything is under `/api`. **Who may call:** Public = anyone; Signed-in = any s
 | POST | /admin/users/:id/approve | Admin | Approve a sign-up | US10 |
 | POST | /admin/users/:id/reject | Admin | Reject a sign-up | US10 |
 | PUT | /admin/users/:id/role | Admin | Make or remove an admin (I7) | US14 |
-| GET | /admin/review-queue | Admin | Pending new pages and updates, oldest `submitted_at` first | US11 |
-| GET | /admin/submissions/:id | Admin | The preview: one submission of any status as `SafetyPageDisplay`, with its `version` (E04-D4) | US12 |
+| GET | /admin/review-queue | Admin | Pending new pages, updates and deletion requests, oldest first (`submitted_at` or `requested_at`, then id), each with `kind` `NEW`, `UPDATE` or `DELETION_REQUEST` | US11 |
+| GET | /admin/submissions/:id | Admin | The preview: one submission of any status as `SafetyPageDisplay`, with its `version` (E04-D4) and, for an update, `liveSlug`, from which the web reads the live version through the public route (E05-D5) | US12 |
 | POST | /admin/submissions/:id/approve | Admin | Publish the `version` the admin saw (I2, E04-D2) | US12 |
 | POST | /admin/submissions/:id/reject | Admin | Reject; a note is required | US12 |
-| DELETE | /admin/instruments/:slug | Admin | Soft delete (sets deleted_at) | US13 |
+| DELETE | /admin/instruments/:slug | Admin | Hard delete of a published page → `DeletedInstrument` (slug, name): the instrument, every revision, its deletion request and their photos, in one transaction (E05-D1); 404 for a slug that isn't published. Like every DELETE it needs `Content-Type: application/json` (§5) | US13 |
+| GET | /admin/deletion-requests/:id | Admin | One deletion request of any status with the live page as the public sees it (`DeletionRequestReview`, never the note) | US12, US13 |
+| POST | /admin/deletion-requests/:id/reject | Admin | Reject a pending deletion request; a note is required; 409 `ALREADY_REVIEWED` ("This request has already been reviewed.") once it isn't pending | US12, US13 |
 
 Request and response bodies are Zod schemas in `packages/shared`. Each epic's design names them. A route that is Public* at the guard decides in its service and answers 404 to every caller it doesn't allow, so the guard's 401 or 403 never reveals that unpublished content exists (E03-D4).
 
@@ -257,6 +274,8 @@ Request and response bodies are Zod schemas in `packages/shared`. Each epic's de
 | Approved contributor | ✓ | ✓ | – |
 | Admin | ✓ | ✓ (and may approve their own) | ✓ |
 
+Only a page's author suggests updates to it, and only a contributor author requests its deletion (I12); an admin deletes directly.
+
 ## 6. Critical flows
 
 Each flow is drawn as boxes and arrows. A numbered list follows it, so it can be read without the diagram too.
@@ -265,8 +284,8 @@ Each flow is drawn as boxes and arrows. A numbered list follows it, so it can be
 
 ```mermaid
 flowchart TD
-  A["1 · Contributor edits the page<br/>and clicks Submit"] --> B{"2 · Is another update<br/>already pending?"}
-  B -- yes --> B1["Refused: 409<br/>'an update is awaiting review'"]
+  A["1 · The page's author edits the page<br/>and clicks Submit"] --> B{"2 · Is an update<br/>pending or rejected?"}
+  B -- yes --> B1["Refused: 409 UPDATE_IN_PROGRESS<br/>'An update is awaiting review.'"]
   B -- no --> C["3 · New revision saved<br/>status = PENDING"]
   C --> D["Students still see the<br/>old approved version"]
   C --> E["4 · Admin opens the review queue<br/>and previews the update"]
@@ -276,19 +295,19 @@ flowchart TD
   H --> I["Students now see<br/>the new version"]
 ```
 
-1. The contributor edits a copy of the published page and submits it.
-2. The database allows only one pending update per instrument (I3). If one exists, the request is refused.
+1. The page's author (`instruments.created_by`, I12) edits a copy of the published page, from its row in "My submissions", and submits it.
+2. Only one open (pending or rejected) update per instrument is allowed (I3). If one exists, the request is refused; in the app, "Suggest an update" opens that update instead.
 3. The new revision is saved as PENDING. The instrument still points to the old approved revision, so students see no change.
 4. The admin sees the update in the review queue and previews it exactly as students would.
-5. Rejecting needs a note; the contributor sees it in "My submissions" and can fix and resubmit.
-6. Approving changes the status and moves the instrument's pointer in the same transaction (I2), so there is never a moment where students see something unapproved.
+5. Rejecting needs a note; the author sees it in "My submissions" and can fix and resubmit. Until approval the author may keep changing the update, and every save sends it back to the admin (E04 `PUT`).
+6. Approving changes the status and moves the instrument's pointer in the same transaction (I2), so there is never a moment where students see something unapproved. The slug never changes, so an update that renames the instrument renames the page at the same address.
 
 ### 6.2 Search, then open a page (US1 to US3, M1, M2)
 
 ```mermaid
 flowchart LR
   A["1 · Student types 'rotary'<br/>and picks filters"] --> B["2 · Web app calls<br/>GET /api/instruments"]
-  B --> C["3 · Database searches only<br/>published, non-deleted pages"]
+  B --> C["3 · Database searches only<br/>published pages"]
   C --> D["4 · Result list:<br/>name, photo, room, hazard level"]
   D --> E["5 · Student clicks a result"]
   E --> F["6 · Web app loads the page<br/>and its photo"]
@@ -297,7 +316,7 @@ flowchart LR
 
 1. The student types a search term and optionally ticks filters (category, room, hazard type, protective equipment, hazard level).
 2. The web app sends one request with the term and filters.
-3. The database matches name, manufacturer and model, ignoring case, and only among published, non-deleted pages (I1).
+3. The database matches name, manufacturer and model, ignoring case, and only among published pages (I1; a deleted page no longer exists, E05-D1).
 4. The results appear within 1 s (M2).
 5. The student opens a result.
 6. The page and its photo load; the whole journey is at most 3 s (M1).
@@ -330,7 +349,7 @@ flowchart TD
 **Search (US1, US2, NFR1).**
 - Name search is PostgreSQL `ILIKE` on name, manufacturer and model, backed by a `pg_trgm` GIN index (case-insensitive substring match).
 - Filters are `EXISTS` subqueries on `revision_hazards` and `revision_protective_equipment`, plus plain column filters for category, room and level.
-- Only published revisions of non-deleted instruments are searched (I1).
+- Only published revisions are searched (I1). A deleted page's rows are gone (E05-D1), so no extra filter is needed; search must still be tested against a pending update of a live page and a deleted page (E05 leak cases).
 - With about 100 instruments, this stays far below the 1 s target. No separate search engine is needed.
 
 **Photos (US7, NFR5).**
@@ -365,7 +384,7 @@ Every error response looks like this:
 | 401 | UNAUTHENTICATED · INVALID_CREDENTIALS | No session or an expired one · wrong email or password at login (one message for both) |
 | 403 | FORBIDDEN | Wrong role, the account is not approved, the route declares no access level, or a data-changing request failed the origin check |
 | 404 | NOT_FOUND | Missing, or not visible to this caller. Unpublished content is always a 404, never a 403, so its existence is not revealed (R1) |
-| 409 | PENDING_UPDATE_EXISTS · LAST_ADMIN · EMAIL_TAKEN · USER_NOT_PENDING · USER_NOT_APPROVED · ALREADY_REVIEWED · SUBMISSION_CHANGED | I3, I7, sign-up, approving or rejecting an account that is no longer pending, changing the role of an account that is not approved, approving or rejecting a page that is no longer pending (or the author saving an approved one), approving a page the author changed since the preview |
+| 409 | UPDATE_IN_PROGRESS · DELETION_ALREADY_REQUESTED · LAST_ADMIN · EMAIL_TAKEN · USER_NOT_PENDING · USER_NOT_APPROVED · ALREADY_REVIEWED · SUBMISSION_CHANGED | I3 ("An update is awaiting review."), a second pending deletion request (I12), I7, sign-up, approving or rejecting an account that is no longer pending, changing the role of an account that is not approved, approving or rejecting a page or a deletion request that is no longer pending (or the author saving an approved one), approving a page the author changed since the preview |
 | 413 / 415 | PHOTO_TOO_LARGE · PHOTO_TYPE | Photo upload over 5 MB · content not a JPEG or PNG (E03). A request without a file is 400 `VALIDATION_FAILED` on `photo`; the JSON body parser's 413 stays `REQUEST_REJECTED` |
 | 429 | ASSISTANT_BUSY | R2 limit reached, or the provider is unavailable |
 
@@ -440,6 +459,7 @@ Extra scripts: `db:migrate` and `db:seed` (development database; each run needs 
 | D13 | Hosting: Render free web service (Docker) plus Neon free Postgres | A free, shareable link; Neon's free database does not expire, while Render's free Postgres does after 30 days | Koyeb, Railway (no lasting free tier); Supabase (pauses after a week idle) | 2026-10-29 |
 | D14 | Testing: Vitest everywhere (API through `unplugin-swc`), Supertest, MSW, Playwright; test titles start with their story and acceptance criterion (`S02.1 AC2 …`; E01 kept `TC-…` ids) | One test runner, and traceability that the docs check can verify | Jest for the API | 2026-10-29 |
 | D15 | Fixed lists are TypeScript constants in `packages/shared`, mirrored by CHECK constraints; lab rooms are a seeded table | R4 is enforced in one place for code and database; rooms need display names | Postgres enum types (harder to change); lookup tables for every list | 2026-10-29 |
+| D16 | Deleting a page is a hard delete in one transaction: the instrument, every revision with its child rows, its deletion request, and the photos no remaining revision shows (E05-D1) | Nothing deleted can leak, because nothing remains; search (E06) and the assistant (E07) need no "deleted" filter; no restore is required; the slug becomes free for a new page | Soft delete with `deleted_at` (every read path, now and in E06, E07, must filter it; one forgotten filter is a leak) | 2026-11-26 |
 
 ## 13. Changes
 
@@ -448,3 +468,4 @@ Extra scripts: `db:migrate` and `db:seed` (development database; each run needs 
 - **2026-11-24** (E02 `/complete-epic`): §4 `GET /auth/me` is Public and answers `{user: null}` to an anonymous visitor (E02-D3); Signed-in means any status, Admin an approved admin; `GET /admin/users` names its two `status` values. §5 describes what was built: the `labsafe_session` cookie with `Secure` from `COOKIE_SECURE`, the `RequestOriginGuard` rule and the dev proxy, the four access levels including `@SignedIn()`, and the first admin from `BOOTSTRAP_ADMIN_*` (all three or none; `SEED_ADMIN_*` is not read). §8 adds `INVALID_CREDENTIALS`, `USER_NOT_PENDING`, `USER_NOT_APPROVED` and the other 403 causes. §9 and D14: test titles use story and criterion since E02; `pnpm e2e` starts with a setup admin. §10 adds `WEB_DIST_DIR` and the `COOKIE_SECURE` and `BOOTSTRAP_ADMIN_*` rules. §11 adds the first-sign-up risk of `BOOTSTRAP_ADMIN_EMAIL` (S02.2 review F3).
 - **2026-11-25** (E03 `/complete-epic`): §2 `instruments` holds only entities so far. §3 `slug` is empty until the first approval and then never changes (E03-D3); each epic adds only the columns it writes (E03-D6), so `search_vector` comes with E06/E07; the shape of `emergency_equipment`; I4 says where completeness is enforced as built (the shared `SafetyPageContent` schema, the transaction from the parsed body, the CHECKs). §4: `GET` and `PUT /submissions/:id` and `GET /photos/:id` are Public at the guard and decided by the service with 404 for everyone else (E03-D4); `POST /photos` names its field and response. §7 "Photos": the format check, the E03-D8 re-encoding and the served headers. §8: when `PHOTO_TOO_LARGE` and `PHOTO_TYPE` apply, the 400 without a file, and that the body parser's 413 stays `REQUEST_REJECTED`.
 - **2026-11-26** (E04 `/complete-epic`): §2 `instruments` is a real module with the public read. §3 the diagram and tables add `reviewed_at`, `version` and the slug rules; the E04 columns and the review CHECK; I2 names the composite key as built (`instruments (id, published_revision_id)`), the published CHECK and the version check; I9 the 409 for an approved page (E04-D8) and the resubmission; I11 the published-photo check (E04-D7). §4 adds `GET /admin/submissions/:id` (E04-D4), says approve publishes the version seen (E04-D2) and what `PUT /submissions/:id` does with a rejected or approved page. §8 adds `ALREADY_REVIEWED` and `SUBMISSION_CHANGED`.
+- **2026-12-09** (E05 `/complete-epic`): hard delete instead of the planned `deleted_at` (new D16 from E05-D1): §3 drops `instruments.deleted_at`, I1 no longer filters deleted pages, §6.2 and §7 search no longer say "non-deleted". §3 adds the `deletion_requests` table (E05-D4) to the diagram and tables, `created_by` as the page's author (E05-D3), I3 as built (one open, PENDING or REJECTED, update per instrument, under the instrument lock with the partial index `instrument_revisions_one_open_update_idx` as backstop, E05-D2), new I12 (author-only suggest and request) and I13 (lock order, E05-D6). §4 adds `POST /instruments/:slug/deletion-request`, `GET /admin/deletion-requests/:id` and `POST /admin/deletion-requests/:id/reject`, describes `DELETE /admin/instruments/:slug` as the hard delete it is, and adds `kind` and `livePage` to My submissions, `liveSlug` to the preview and deletion requests to the queue. §5 notes who may suggest and request. §6.1 is the author-only, one-open-update flow. §8 replaces the never-built `PENDING_UPDATE_EXISTS` with `UPDATE_IN_PROGRESS` and adds `DELETION_ALREADY_REQUESTED`.

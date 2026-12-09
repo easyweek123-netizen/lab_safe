@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ErrorCode, InstrumentSlugParam, PublishedSafetyPage, SafetyPageDisplay } from '../index';
+import {
+  DeletedInstrument,
+  ErrorCode,
+  InstrumentSlugParam,
+  PublishedSafetyPage,
+  SafetyPageDisplay,
+} from '../index';
 
 const PHOTO_ID = '0b9a4c1e-5d2f-4f6a-9c3b-7e8d1a2b3c4d';
 const ROOM_ID = '6f1e2d3c-4b5a-4968-8776-655443322110';
@@ -153,5 +159,26 @@ describe('review error codes', () => {
   it('S04.2 AC8 has ALREADY_REVIEWED and S04.2 AC9 has SUBMISSION_CHANGED', () => {
     expect(ErrorCode.parse('ALREADY_REVIEWED')).toBe('ALREADY_REVIEWED');
     expect(ErrorCode.parse('SUBMISSION_CHANGED')).toBe('SUBMISSION_CHANGED');
+  });
+});
+
+describe('DeletedInstrument', () => {
+  it('S05.3 AC3 parses the slug and the live name and nothing else', () => {
+    const parsed = DeletedInstrument.parse({
+      slug: 'rotary-evaporator',
+      name: 'Rotary evaporator',
+      id: PHOTO_ID,
+    });
+
+    expect(parsed).toEqual({ slug: 'rotary-evaporator', name: 'Rotary evaporator' });
+  });
+
+  it('S05.3 AC3 refuses an empty slug or name', () => {
+    expect(DeletedInstrument.safeParse({ slug: '', name: 'Rotary evaporator' }).success).toBe(
+      false,
+    );
+    expect(DeletedInstrument.safeParse({ slug: 'rotary-evaporator', name: '' }).success).toBe(
+      false,
+    );
   });
 });

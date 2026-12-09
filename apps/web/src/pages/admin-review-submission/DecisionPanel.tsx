@@ -21,7 +21,10 @@ interface DecisionPanelProps {
   version: number;
   /** The page's name, for the confirmation. */
   name: string;
-  /** Loads the current version of the preview ("Reload the page", AC9). */
+  /**
+   * Loads the current version of the preview ("Reload the page", AC9). The page hides the panel
+   * while it reloads and after a failed reload (S05.2 AC10), so a new panel starts clean.
+   */
   onReload: () => void;
 }
 

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   ApproveSubmissionRequest,
+  DeletionRequestIdParam,
+  DeletionRequestReview,
+  REVIEW_ITEM_KINDS,
+  ReviewItemKind,
   RejectSubmissionRequest,
   ReviewDecision,
   ReviewQueue,
@@ -62,6 +66,7 @@ function submission(): Record<string, unknown> {
     submittedAt: AT,
     submittedBy: { id: USER_ID, name: 'Sara Lab' },
     version: 1,
+    liveSlug: null,
     page: {
       content: CONTENT,
       labRoom: { id: ROOM_ID, code: 'LAB-1.02', name: 'Organic chemistry lab' },
@@ -149,6 +154,24 @@ describe('ReviewSubmission version', () => {
   });
 });
 
+describe('ReviewSubmission liveSlug', () => {
+  it('S05.2 AC2 parses an update with the slug of its live version', () => {
+    const value = { ...submission(), kind: 'UPDATE', liveSlug: 'rotary-evaporator' };
+
+    expect(ReviewSubmission.parse(value)).toEqual(value);
+  });
+
+  it('S05.2 AC2 parses a new page with liveSlug null', () => {
+    const value = submission();
+
+    expect(ReviewSubmission.parse(value).liveSlug).toBeNull();
+  });
+
+  it.each([undefined, '', 7])('S05.2 AC2 refuses the liveSlug %j', (liveSlug) => {
+    expect(ReviewSubmission.safeParse({ ...submission(), liveSlug }).success).toBe(false);
+  });
+});
+
 describe('ApproveSubmissionRequest', () => {
   it('S04.2 AC9 parses a whole version of at least 1', () => {
     expect(ApproveSubmissionRequest.parse({ version: 1 })).toEqual({ version: 1 });
@@ -227,5 +250,72 @@ describe('RejectSubmissionRequest', () => {
     expect(RejectSubmissionRequest.safeParse({ note: ` ${'a'.repeat(1000)} ` }).success).toBe(true);
     expect(messages({ note: 'a'.repeat(1001) })).toEqual([TOO_LONG]);
     expect(paths({ note: 'a'.repeat(1001) })).toEqual(['note']);
+  });
+});
+
+describe('S05.4 deletion requests in the review', () => {
+  const REQUEST_ID = '7c6b5a49-3827-4615-8d4c-3b2a19087f6e';
+
+  function review(): Record<string, unknown> {
+    return {
+      id: REQUEST_ID,
+      status: 'PENDING',
+      requestedAt: AT,
+      requestedBy: { id: USER_ID, name: 'Sara Lab' },
+      slug: 'rotary-evaporator',
+      page: {
+        content: CONTENT,
+        labRoom: { id: ROOM_ID, code: 'LAB-1.02', name: 'Organic chemistry lab' },
+        lastApproved: { at: AT, approverName: 'Ada Admin' },
+      },
+    };
+  }
+
+  it('S05.4 AC3 lists the three kinds of queue item and accepts a deletion request item', () => {
+    expect(REVIEW_ITEM_KINDS).toEqual(['NEW', 'UPDATE', 'DELETION_REQUEST']);
+    expect(ReviewItemKind.options).toEqual([...REVIEW_ITEM_KINDS]);
+    const item = { ...ITEM, id: REQUEST_ID, kind: 'DELETION_REQUEST' };
+
+    expect(ReviewQueueItem.parse(item)).toEqual(item);
+  });
+
+  it('S05.4 AC4 parses a pending and a rejected request with the live page', () => {
+    const pending = review();
+    const rejectedRequest = { ...review(), status: 'REJECTED' };
+
+    expect(DeletionRequestReview.parse(pending)).toEqual(pending);
+    expect(DeletionRequestReview.parse(rejectedRequest)).toEqual(rejectedRequest);
+  });
+
+  it('S05.4 AC4 refuses a page that was never approved, a missing slug and an approved status', () => {
+    const page = { ...(review().page as Record<string, unknown>), lastApproved: null };
+    const withoutSlug = review();
+    delete withoutSlug.slug;
+
+    expect(DeletionRequestReview.safeParse({ ...review(), page }).success).toBe(false);
+    expect(DeletionRequestReview.safeParse(withoutSlug).success).toBe(false);
+    expect(DeletionRequestReview.safeParse({ ...review(), status: 'APPROVED' }).success).toBe(
+      false,
+    );
+  });
+
+  it('S05.4 AC4 keeps no email of the requester', () => {
+    const parsed = DeletionRequestReview.parse({
+      ...review(),
+      requestedBy: { id: USER_ID, name: 'Sara Lab', email: 'sara@lab.test' },
+    });
+
+    expect(parsed.requestedBy).toEqual({ id: USER_ID, name: 'Sara Lab' });
+  });
+
+  it('S05.4 AC8 parses a uuid id and refuses a malformed one', () => {
+    expect(DeletionRequestIdParam.parse({ id: REQUEST_ID })).toEqual({ id: REQUEST_ID });
+    expect(DeletionRequestIdParam.safeParse({ id: 'not-a-uuid' }).success).toBe(false);
+  });
+
+  it('S05.4 AC5 the rejection answer is a ReviewDecision with slug null', () => {
+    const value = { id: REQUEST_ID, status: 'REJECTED', slug: null };
+
+    expect(ReviewDecision.parse(value)).toEqual(value);
   });
 });

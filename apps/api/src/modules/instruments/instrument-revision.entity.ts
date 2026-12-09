@@ -44,13 +44,19 @@ const nullOrNonEmpty = (column: string) => `${column} IS NULL OR btrim(${column}
  * "Data"). Mirrors the `CreateSafetyPageTables` migration exactly, including the constraint names,
  * so a generated migration finds no change. The fixed-list CHECKs are built from the shared
  * constants (I5). E03 holds only what it writes (E03-D6); E04's `AddReviewAndPublishing` adds
- * the review columns and `version` (E04 design "Data models").
+ * the review columns and `version` (E04 design "Data models"); E05's `AddOneOpenUpdateIndex` the
+ * partial unique index that allows one open update per instrument (E05-D2).
  */
 @Entity({ name: 'instrument_revisions' })
 @Index('instrument_revisions_instrument_id_idx', ['instrumentId'])
 @Index('instrument_revisions_submitted_by_idx', ['submittedBy'])
 @Index('instrument_revisions_status_submitted_at_idx', ['status', 'submittedAt'])
 @Index('instrument_revisions_photo_id_idx', ['photoId'])
+/** At most one open (pending or rejected) update per instrument (R6, E05-D2, S05.1 AC6). */
+@Index('instrument_revisions_one_open_update_idx', ['instrumentId'], {
+  unique: true,
+  where: `kind = 'UPDATE' AND status IN ('PENDING', 'REJECTED')`,
+})
 @Unique('instrument_revisions_instrument_id_id_key', ['instrumentId', 'id'])
 @Check(
   'instrument_revisions_review_check',
