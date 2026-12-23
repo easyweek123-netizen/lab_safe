@@ -9,6 +9,7 @@ import {
   HAZARD_LEVELS,
   HAZARD_PICTOGRAMS,
   HAZARD_TYPES,
+  InstrumentSearchResults,
   MetaListsResponse,
   MySubmissions,
   Photo,
@@ -362,6 +363,75 @@ export function publishedPageHandler(published: PublishedSafetyPage) {
   );
 }
 
+/** `GET /api/instruments?q=` plus filters (S06.1, S06.2): search the published pages, for anyone. */
+export const INSTRUMENTS = '*/api/instruments';
+
+/** The query of a `GET /api/instruments` request, with each filter from `getAll` (E06-D5). */
+export type InstrumentSearchRequestQuery = {
+  q: string | null;
+  category: string[];
+  labRoomId: string[];
+  hazard: string[];
+  protectiveEquipment: string[];
+  hazardLevel: string[];
+};
+
+/** Reads `q` and the five repeated filters from a search request URL. */
+export function readInstrumentSearchRequest(url: string): InstrumentSearchRequestQuery {
+  const params = new URL(url).searchParams;
+  return {
+    q: params.get('q'),
+    category: params.getAll('category'),
+    labRoomId: params.getAll('labRoomId'),
+    hazard: params.getAll('hazard'),
+    protectiveEquipment: params.getAll('protectiveEquipment'),
+    hazardLevel: params.getAll('hazardLevel'),
+  };
+}
+
+/** Three published pages as the server lists them: alphabetical, case ignored (S06.1 AC1). */
+export const searchResultsFixture = InstrumentSearchResults.parse({
+  items: [
+    {
+      slug: 'autoclave',
+      name: 'autoclave',
+      photoId: '7c6b5a4d-3e2f-4a1b-9c0d-8e7f6a5b4c01',
+      labRoom: metaListsFixture.labRooms[1],
+      hazardLevel: 'HIGH',
+    },
+    {
+      slug: 'balance',
+      name: 'Balance',
+      photoId: '7c6b5a4d-3e2f-4a1b-9c0d-8e7f6a5b4c02',
+      labRoom: metaListsFixture.labRooms[0],
+      hazardLevel: 'LOW',
+    },
+    {
+      slug: publishedPageFixture.slug,
+      name: rotavapContent.name,
+      photoId: rotavapContent.photoId,
+      labRoom: metaListsFixture.labRooms[0],
+      hazardLevel: rotavapContent.hazardLevel,
+    },
+  ],
+});
+
+/**
+ * `GET /api/instruments` answering with `results`, or with a function of the parsed query (filters
+ * via `getAll`). Use with `server.use(…)`.
+ */
+export function instrumentSearchHandler(
+  results:
+    | InstrumentSearchResults
+    | ((query: InstrumentSearchRequestQuery) => Response | Promise<Response>),
+) {
+  return http.get(INSTRUMENTS, ({ request }) => {
+    const query = readInstrumentSearchRequest(request.url);
+    if (typeof results === 'function') return results(query);
+    return HttpResponse.json(InstrumentSearchResults.parse(results));
+  });
+}
+
 /** `POST /api/instruments/:slug/updates` (S05.1): suggest an update of a published page. */
 export const INSTRUMENT_UPDATES = '*/api/instruments/:slug/updates';
 
@@ -465,6 +535,8 @@ export const handlers = [
   meHandler(null),
   // Every test that lands on `/contribute` loads My submissions (S03.1); by default it is empty.
   http.get(MY_SUBMISSIONS, () => HttpResponse.json(MySubmissions.parse({ submissions: [] }))),
+  // `/` is the search page (S06.1); by default it lists the three published pages.
+  instrumentSearchHandler(searchResultsFixture),
 ];
 
 export const server = setupServer(...handlers);

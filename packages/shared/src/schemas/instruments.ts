@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Category, HazardLevel, HazardType, ProtectiveEquipmentItem } from '../lists';
 import { LabRoom } from './meta';
 import { SafetyPageContent } from './safety-page';
 
@@ -47,3 +48,64 @@ export const DeletedInstrument = z.object({
   name: z.string().min(1),
 });
 export type DeletedInstrument = z.infer<typeof DeletedInstrument>;
+
+// Search (S06.1 / S06.2 API contract, E06 design "API layer").
+
+/** The longest search text, counted after trimming (S06.1 AC11). */
+export const SEARCH_TEXT_MAX = 200;
+
+/** The most values one filter may hold after duplicates are removed (S06.2 AC6, E06-D5). */
+export const FILTER_VALUES_MAX = 50;
+
+/**
+ * One search filter: Express's `simple` parser gives a string for one value and an array for a
+ * repeated key. Either becomes a list of 1 to `FILTER_VALUES_MAX` unique values; one bad or empty
+ * value fails the whole query. No `[]` or comma syntax (E06-D5).
+ */
+function searchFilter<Item extends z.ZodType>(item: Item) {
+  return z
+    .union([item, z.array(item)])
+    .transform((value) => {
+      const list = (Array.isArray(value) ? value : [value]) as z.output<Item>[];
+      return [...new Set(list)];
+    })
+    .refine((list) => list.length >= 1 && list.length <= FILTER_VALUES_MAX, {
+      message: `Must have between 1 and ${FILTER_VALUES_MAX} values`,
+    })
+    .optional();
+}
+
+/**
+ * `GET /api/instruments`: `q` is one value (given twice it arrives as an array and is refused,
+ * E06-D5), trimmed; only spaces means no text. Each filter may repeat and becomes a unique list.
+ */
+export const InstrumentSearchQuery = z.object({
+  q: z
+    .string()
+    .trim()
+    .max(SEARCH_TEXT_MAX)
+    .optional()
+    .transform((text) => (text === '' ? undefined : text)),
+  category: searchFilter(Category),
+  labRoomId: searchFilter(z.uuid()),
+  hazard: searchFilter(HazardType),
+  protectiveEquipment: searchFilter(ProtectiveEquipmentItem),
+  hazardLevel: searchFilter(HazardLevel),
+});
+export type InstrumentSearchQuery = z.infer<typeof InstrumentSearchQuery>;
+
+/** One result row: the live version's name, photo, lab room and hazard level, nothing else. */
+export const InstrumentSearchResult = z.object({
+  slug: z.string().min(1),
+  name: z.string(),
+  photoId: z.uuid(),
+  labRoom: LabRoom,
+  hazardLevel: HazardLevel,
+});
+export type InstrumentSearchResult = z.infer<typeof InstrumentSearchResult>;
+
+/** `GET /api/instruments` → 200: the published pages that match, alphabetical, all at once. */
+export const InstrumentSearchResults = z.object({
+  items: z.array(InstrumentSearchResult),
+});
+export type InstrumentSearchResults = z.infer<typeof InstrumentSearchResults>;

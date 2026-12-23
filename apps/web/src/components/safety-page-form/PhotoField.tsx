@@ -26,8 +26,9 @@ const HINT = 'JPEG or PNG, at most 5 MB';
 // against 5 MB and uploaded at once; the form keeps only the stored photo's id. A failed upload
 // keeps the photo the form already had (AC17). The hint and the message describe the control a
 // keyboard user reaches: the file input, or "Change photo" while a photo is shown, which then
-// also carries the field's id (S04.4 AC1, AC2). The message sits in a polite live region, so it
-// is announced when it appears without a second `alert` next to the form's.
+// also carries the field's id (S04.4 AC1, AC2). Own refusals sit in a polite live region;
+// the form's photoId message stays outside it (S06.5 AC5). "Change photo" uses aria-disabled
+// while uploading so focus stays (S06.5 AC4).
 export function PhotoField({ id, value, onChange, error, onFileChosen }: PhotoFieldProps) {
   const upload = useUploadPhoto();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -50,11 +51,14 @@ export function PhotoField({ id, value, onChange, error, onFileChosen }: PhotoFi
     upload.mutate(file, { onSuccess: (photo) => onChange(photo.id) });
   };
 
-  const message = tooLarge
+  // Own refusals (too large, upload failure) go through the live region; the form's photoId
+  // message stays outside it so the error summary is the only announcement (S06.5 AC5 / S04.4 F2).
+  const ownMessage = tooLarge
     ? PHOTO_TOO_LARGE_MESSAGE
     : upload.error
       ? photoUploadMessage(upload.error)
-      : error;
+      : undefined;
+  const message = ownMessage ?? error;
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
   const hasPhoto = Boolean(value);
@@ -96,9 +100,15 @@ export function PhotoField({ id, value, onChange, error, onFileChosen }: PhotoFi
           id={id}
           type="button"
           aria-describedby={describedBy}
-          disabled={upload.isPending}
-          onClick={() => inputRef.current?.click()}
-          className="min-h-11 rounded border border-slate-400 bg-white px-4 py-2 text-base font-medium text-slate-900 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60"
+          // Stay focusable while uploading so a keyboard user keeps focus (S06.5 AC4 / S04.4 F1).
+          aria-disabled={upload.isPending ? true : undefined}
+          onClick={() => {
+            if (upload.isPending) {
+              return;
+            }
+            inputRef.current?.click();
+          }}
+          className="min-h-11 rounded border border-slate-400 bg-white px-4 py-2 text-base font-medium text-slate-900 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 aria-disabled:opacity-60"
         >
           Change photo
         </button>
@@ -108,10 +118,15 @@ export function PhotoField({ id, value, onChange, error, onFileChosen }: PhotoFi
           Uploading photo…
         </p>
       )}
+      {error && !ownMessage && (
+        <p id={errorId} className="text-base break-words text-red-800">
+          {error}
+        </p>
+      )}
       <div aria-live="polite">
-        {message && (
+        {ownMessage && (
           <p id={errorId} className="text-base break-words text-red-800">
-            {message}
+            {ownMessage}
           </p>
         )}
       </div>

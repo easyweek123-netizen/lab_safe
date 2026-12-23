@@ -412,6 +412,64 @@ describe('NewSafetyPagePage', { timeout: 30_000 }, () => {
     );
   });
 
+  it('S06.5 AC4 keeps focus on "Change photo" through a refused upload', async () => {
+    setUp();
+    const { user } = await openForm();
+    await user.upload(
+      screen.getByLabelText('Photo'),
+      new File([new Uint8Array(2048)], 'rotavap.jpg', { type: 'image/jpeg' }),
+    );
+    const change = await screen.findByRole('button', { name: 'Change photo' });
+    const liveRegion = document.querySelector('[aria-live="polite"]');
+    expect(liveRegion).toBeEmptyDOMElement();
+
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post(PHOTOS, async () => {
+        await gate;
+        return errorResponse(415, 'PHOTO_TYPE', 'Only JPEG or PNG photos are accepted.');
+      }),
+    );
+
+    change.focus();
+    expect(change).toHaveFocus();
+    await user.upload(
+      screen.getByLabelText('Photo'),
+      new File([new Uint8Array(2048)], 'report.pdf.jpg', { type: 'image/jpeg' }),
+    );
+    change.focus();
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Uploading photo…');
+    expect(change).toHaveFocus();
+    expect(change).toHaveAttribute('aria-disabled', 'true');
+    expect(change).not.toBeDisabled();
+
+    release();
+
+    const message = await screen.findByText('Only JPEG or PNG photos are accepted.');
+    expect(liveRegion).toContainElement(message);
+    expect(change).toHaveFocus();
+  });
+
+  it('S06.5 AC5 announces a missing photo once in the alert, not the live region', async () => {
+    setUp();
+    const { user } = await openForm();
+    const liveRegion = document.querySelector('[aria-live="polite"]');
+    expect(liveRegion).toBeEmptyDOMElement();
+
+    await pressSubmit(user);
+
+    const summary = await screen.findByRole('alert');
+    expect(summary).toHaveTextContent('Photo: Upload a photo');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    const fieldMessage = screen.getByText('Upload a photo', { selector: 'p' });
+    expect(liveRegion).toBeEmptyDOMElement();
+    expect(liveRegion).not.toContainElement(fieldMessage);
+  });
+
   it('S03.1 AC10 names exactly the missing note, PPE, emergency location and trainer', async () => {
     setUp();
     const sent = submitAnswers(() => HttpResponse.json(rotavapSubmission, { status: 201 }));

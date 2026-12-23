@@ -4,10 +4,20 @@
  * submissions; a second approved contributor sees an empty list; and an anonymous visitor finds
  * neither the page nor its photo. Runs in the `desktop` (1280 × 800) and `mobile` (375 × 812)
  * projects with fresh accounts; the page name repeats between runs (E03 open question 5).
+ *
+ * S06.5 AC4: keyboard "Change photo" with a refused file keeps focus on the new-page form.
  */
 import { expect, test } from '@playwright/test';
 import { expectContributorArea, hasNoHorizontalScroll, signUpApproved } from '../helpers/accounts';
-import { fillCompletePage, openNewSafetyPage, ROTAVAP_NAME } from '../helpers/safety-page';
+import {
+  fillCompletePage,
+  INSTRUMENT_JPEG,
+  openNewSafetyPage,
+  ROTAVAP_NAME,
+} from '../helpers/safety-page';
+
+/** One byte over `PHOTO_MAX_BYTES` (5 MB) so the photo field refuses without uploading. */
+const OVERSIZE_PHOTO_BYTES = 5_242_880 + 1;
 
 /** Today's date as the contributor area writes it ("24 Nov 2026"). */
 function today(): string {
@@ -96,4 +106,32 @@ test('S03.1 AC8 AC16 AC19 AC20 submit "Rotary evaporator" → confirmation and M
   } finally {
     await anonymousContext.close();
   }
+});
+
+test('S06.5 AC4 keyboard Change photo with a refused file keeps focus', async ({
+  browser,
+  page,
+}, testInfo) => {
+  await signUpApproved(browser, page, testInfo);
+  await page.reload();
+  await openNewSafetyPage(page);
+
+  await page.getByLabel('Photo', { exact: true }).setInputFiles(INSTRUMENT_JPEG);
+  const change = page.getByRole('button', { name: 'Change photo' });
+  await expect(change).toBeVisible();
+
+  await change.focus();
+  await expect(change).toBeFocused();
+  const chooserPromise = page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');
+  await (
+    await chooserPromise
+  ).setFiles({
+    name: 'huge.jpg',
+    mimeType: 'image/jpeg',
+    buffer: Buffer.alloc(OVERSIZE_PHOTO_BYTES),
+  });
+
+  await expect(page.getByText('The photo must be at most 5 MB.')).toBeVisible();
+  await expect(change).toBeFocused();
 });

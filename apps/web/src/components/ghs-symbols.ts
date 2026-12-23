@@ -14,7 +14,8 @@ import toxic from '../assets/ghs/toxic.svg';
 // (https://unece.org/transport/dangerous-goods/ghs-pictograms) as public-domain SVGs on
 // Wikimedia Commons (https://commons.wikimedia.org/wiki/File:GHS-pictogram-<name>.svg with
 // <name> explos, flamme, rondflam, bottle, acid, skull, exclam, silhouette, pollu),
-// downloaded 2026-11-24 and unchanged. The images are decorative: the label names each one.
+// downloaded 2026-11-24 and unchanged. Each image's alt is its list label; the printed name
+// next to it is aria-hidden so a screen reader reads the name once (S06.5 AC3).
 export const GHS_SYMBOLS: Record<HazardPictogram, string> = {
   EXPLOSIVE: explosive,
   FLAMMABLE: flammable,

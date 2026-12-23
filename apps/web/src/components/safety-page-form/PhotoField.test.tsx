@@ -367,4 +367,68 @@ describe('PhotoField', () => {
       'JPEG or PNG, at most 5 MB Upload a photo',
     );
   });
+
+  it('S06.5 AC4 keeps focus on "Change photo" through a refused upload and announces it', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post(PHOTOS, async () => {
+        await gate;
+        return errorResponse(415, 'PHOTO_TYPE', 'Only JPEG or PNG photos are accepted.');
+      }),
+    );
+    const { user } = renderField(photoFixture.id);
+    const change = screen.getByRole('button', { name: 'Change photo' });
+    const input = screen.getByLabelText('Photo');
+    const openPicker = vi.spyOn(input, 'click');
+    const liveRegion = document.querySelector('[aria-live="polite"]');
+    expect(liveRegion).toBeEmptyDOMElement();
+
+    change.focus();
+    expect(change).toHaveFocus();
+    await user.upload(input, jpeg('report.pdf.jpg'));
+    // After the file chooser, focus returns to the opener; keep it there through pending.
+    change.focus();
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Uploading photo…');
+    expect(change).toHaveFocus();
+    expect(change).toHaveAttribute('aria-disabled', 'true');
+    expect(change).not.toBeDisabled();
+    openPicker.mockClear();
+    await user.click(change);
+    expect(openPicker).not.toHaveBeenCalled();
+
+    release();
+
+    const message = await screen.findByText('Only JPEG or PNG photos are accepted.');
+    expect(liveRegion).toContainElement(message);
+    expect(change).toHaveFocus();
+    expect(change).not.toHaveAttribute('aria-disabled');
+    expect(change).toHaveAccessibleDescription(
+      'JPEG or PNG, at most 5 MB Only JPEG or PNG photos are accepted.',
+    );
+  });
+
+  it("S06.5 AC5 keeps the form's photo message out of the live region", () => {
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PhotoField
+          id="page-photo"
+          value={null}
+          onChange={() => undefined}
+          error="Upload a photo"
+        />
+      </QueryClientProvider>,
+    );
+
+    const liveRegion = document.querySelector('[aria-live="polite"]');
+    expect(liveRegion).toBeEmptyDOMElement();
+    const fieldMessage = screen.getByText('Upload a photo');
+    expect(fieldMessage).toHaveAttribute('id', 'page-photo-error');
+    expect(liveRegion).not.toContainElement(fieldMessage);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });
