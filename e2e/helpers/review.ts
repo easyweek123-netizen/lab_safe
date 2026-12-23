@@ -120,18 +120,21 @@ export async function rejectFromPreview(page: Page, name: string, note: string) 
 }
 
 /** A request context of its own (cookies included), like a separate browser. */
-function newApiContext(): Promise<APIRequestContext> {
+export function newApiContext(): Promise<APIRequestContext> {
   return request.newContext({ baseURL: TEST_BASE_URL });
 }
 
-async function expectOk(response: Awaited<ReturnType<APIRequestContext['get']>>, what: string) {
+export async function expectOk(
+  response: Awaited<ReturnType<APIRequestContext['get']>>,
+  what: string,
+) {
   if (!response.ok()) {
     throw new Error(`${what} answered ${response.status()}: ${await response.text()}`);
   }
 }
 
 /** A request context logged in as the setup admin (`TEST_ADMIN`). */
-async function setupAdminApi(): Promise<APIRequestContext> {
+export async function setupAdminApi(): Promise<APIRequestContext> {
   const admin = await newApiContext();
   const login = await admin.post('/api/auth/login', {
     data: { email: TEST_ADMIN.email, password: TEST_ADMIN.password },
@@ -148,40 +151,69 @@ export type ApiPageOptions = {
   protectiveEquipment?: readonly string[];
   /** The Safe operation text; default "Start the rotation before the vacuum." */
   safeOperation?: string;
+  /** Manufacturer; default "Büchi". */
+  manufacturer?: string | null;
+  /** Model; default none. */
+  model?: string | null;
+  /** Category value (`CATEGORIES`); default separation & evaporation. */
+  category?: string;
+  /** Lab room id; default the first room from `GET /api/meta/lists`. */
+  labRoomId?: string;
+  /** Hazard level (`HAZARD_LEVELS`); default Medium (needs training). */
+  hazardLevel?: string;
+  /** GHS pictogram values (`HAZARD_PICTOGRAMS`); default none. */
+  pictograms?: readonly string[];
+  /** When true, no hazard rows (default false). */
+  noSignificantHazards?: boolean;
+  /** When true, no PPE rows (default false). */
+  standardLabAttireOnly?: boolean;
 };
 
 /** A complete `SafetyPageContent` called `name`, a medium hazard page that needs training. */
-function pageContent(name: string, photoId: string, labRoomId: string, options: ApiPageOptions) {
+export function pageContent(
+  name: string,
+  photoId: string,
+  labRoomId: string,
+  options: ApiPageOptions,
+) {
   const emergencyEquipment = Object.fromEntries(
     ['EYEWASH', 'SAFETY_SHOWER', 'FIRE_EXTINGUISHER', 'SPILL_KIT', 'FIRST_AID_KIT'].map((item) => [
       item,
       { kind: 'LOCATION', location: 'Next to the door' },
     ]),
   );
+  const hazardLevel = options.hazardLevel ?? 'MEDIUM';
+  const noSignificantHazards = options.noSignificantHazards === true;
+  const standardLabAttireOnly = options.standardLabAttireOnly === true;
   return {
     name,
     photoId,
-    manufacturer: 'Büchi',
-    model: null,
-    category: 'SEPARATION_EVAPORATION',
-    labRoomId,
+    manufacturer: options.manufacturer === undefined ? 'Büchi' : options.manufacturer,
+    model: options.model === undefined ? null : options.model,
+    category: options.category ?? 'SEPARATION_EVAPORATION',
+    labRoomId: options.labRoomId ?? labRoomId,
     description: 'Removes solvents under reduced pressure.',
     responsibleName: 'Dr. Lee',
     responsibleContact: 'lee@lab.test',
-    hazardLevel: 'MEDIUM',
-    trainingRequired: true,
-    trainingGivenBy: 'Dr. Lee',
-    hazards: (options.hazards ?? ['HOT_SURFACE']).map((type) => ({
-      type,
-      note: 'Arises while the instrument runs.',
-    })),
-    noSignificantHazards: false,
-    pictograms: [],
-    protectiveEquipment: (options.protectiveEquipment ?? ['SAFETY_GLASSES']).map((item) => ({
-      item,
-      note: null,
-    })),
-    standardLabAttireOnly: false,
+    hazardLevel,
+    // Low forbids training required (S03.1); Medium and High keep the default that needs it.
+    trainingRequired: hazardLevel !== 'LOW',
+    trainingGivenBy: hazardLevel === 'LOW' ? null : 'Dr. Lee',
+    hazards: noSignificantHazards
+      ? []
+      : (options.hazards ?? ['HOT_SURFACE']).map((type) => ({
+          type,
+          note: 'Arises while the instrument runs.',
+        })),
+    noSignificantHazards,
+    pictograms: [...(options.pictograms ?? [])],
+    protectiveEquipment: standardLabAttireOnly
+      ? []
+      : (options.protectiveEquipment ?? ['SAFETY_GLASSES']).map((item) => ({
+          item,
+          note: null,
+        })),
+    standardLabAttireOnly,
     beforeUse: 'Check the glassware for cracks.',
     safeOperation: options.safeOperation ?? 'Start the rotation before the vacuum.',
     doNot: 'Do not heat a closed system.',

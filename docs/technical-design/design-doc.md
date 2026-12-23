@@ -1,6 +1,6 @@
 ---
 status: approved
-updated: 2026-12-09
+updated: 2026-12-23
 ---
 
 # LabSafe design doc
@@ -30,7 +30,7 @@ A pnpm workspace:
 
 ```
 apps/api/         NestJS server
-  src/modules/    auth · users · instruments (entities since E03; public reading since E04) · submissions · review · photos · assistant · meta
+  src/modules/    auth · users · instruments (entities since E03; public reading since E04; search since E06) · submissions · review · photos · assistant · meta
   src/common/     config, error filter, guards, Zod pipe
   src/db/         data source, migrations, seeds
   test/           backend integration tests (against labsafe_test)
@@ -39,7 +39,7 @@ apps/web/         React app (Vite)
   src/components/ shared UI, including SafetyPageView
   src/api/        typed client built on the shared schemas
 packages/shared/  Zod schemas (the API contract), fixed lists, error codes
-e2e/              Playwright tests
+e2e/              Playwright tests, the test seed (since E06) and qa-serve.ts
 docker-compose.yml · Dockerfile · .env.example
 ```
 
@@ -185,13 +185,13 @@ erDiagram
 | emergency_phone | Emergency phone number | |
 | emergency_equipment | Nearest emergency equipment | A small JSON object with all six keys (`EYEWASH`, `SAFETY_SHOWER`, `FIRE_EXTINGUISHER`, `SPILL_KIT`, `FIRST_AID_KIT`, `EMERGENCY_STOP`), each `{kind: LOCATION, location}` or `{kind: NOT_APPLICABLE}` |
 | photo_id | Photo | |
-| search_vector | (none) | Computed by the database for the assistant's full-text search; added by E06/E07, not by E03 |
+| search_vector | (none) | Computed by the database for the assistant's full-text search; added by E07 if its design keeps it. E06 added no column or index: name search scans with `ILIKE` (E06-D2) |
 
-Hazards and protective equipment get their own tables because students filter by them (US2). Emergency equipment is only displayed, so a JSON object is enough. Each epic's migration adds only the columns that epic writes (E03-D6): E03 created `photos`, `instruments` (without `slug` and `published_revision_id`), `instrument_revisions` (without the review columns and `search_vector`) and the two child tables. E04 added `slug` and `published_revision_id`, and `reviewed_by`, `reviewed_at`, `review_note` and `version` with the review CHECK (PENDING has no reviewer, date or note; APPROVED has reviewer and date; REJECTED also a non-blank note). E05 added the index `instrument_revisions_one_open_update_idx` (I3) and the table `deletion_requests` with the same review CHECK shape (without APPROVED) and an index on `(status, requested_at)` for the queue; it added no `deleted_at` (E05-D1).
+Hazards and protective equipment get their own tables because students filter by them (US2). Emergency equipment is only displayed, so a JSON object is enough. Each epic's migration adds only the columns that epic writes (E03-D6): E03 created `photos`, `instruments` (without `slug` and `published_revision_id`), `instrument_revisions` (without the review columns and `search_vector`) and the two child tables. E04 added `slug` and `published_revision_id`, and `reviewed_by`, `reviewed_at`, `review_note` and `version` with the review CHECK (PENDING has no reviewer, date or note; APPROVED has reviewer and date; REJECTED also a non-blank note). E05 added the index `instrument_revisions_one_open_update_idx` (I3) and the table `deletion_requests` with the same review CHECK shape (without APPROVED) and an index on `(status, requested_at)` for the queue; it added no `deleted_at` (E05-D1). E06 added no migration: search reads the existing tables, and its `WHERE` columns get no index (E06-D2).
 
 | # | Invariant | Requirement | Enforced by |
 | --- | --- | --- | --- |
-| I1 | The public sees only the published revision of an instrument; a deleted instrument no longer exists | R1, US8, US13 | All public reads go through `PublishedInstrumentsQuery`; deleting removes the instrument, every revision with its child rows, its deletion request and the photos no remaining revision shows, in one transaction (E05-D1), so no read path needs a "deleted" filter; integration tests act as an anonymous visitor (M3) |
+| I1 | The public sees only the published revision of an instrument; a deleted instrument no longer exists | R1, US8, US13 | All public reads go through `PublishedInstrumentsQuery`, search included: `search` starts from `instruments` and joins a revision only through `published_revision_id` with status APPROVED, and takes no caller, so text, every filter and each row's photo and badge come from the live version only, the same for everyone (E06-D1); deleting removes the instrument, every revision with its child rows, its deletion request and the photos no remaining revision shows, in one transaction (E05-D1), so no read path needs a "deleted" filter; integration tests act as an anonymous visitor (M3) |
 | I2 | A published revision belongs to its instrument and is APPROVED | R1 | Composite foreign key `instruments (id, published_revision_id) → instrument_revisions (instrument_id, id)`; CHECK: slug and pointer both set or both empty; the approve transaction locks the revision, checks it is PENDING in the version the admin saw, and sets the status and the pointer together; `PublishedInstrumentsQuery` also filters APPROVED |
 | I3 | At most one open (PENDING or REJECTED) UPDATE revision per instrument | R6 | `SubmissionsService.suggestUpdate` checks under the instrument's row lock (409 `UPDATE_IN_PROGRESS`); the partial unique index `instrument_revisions_one_open_update_idx` on `instrument_revisions(instrument_id) WHERE kind = 'UPDATE' AND status IN ('PENDING', 'REJECTED')` is the backstop, its 23505 mapped to the same 409 (E05-D2). A page's first (NEW) revision is not limited by it |
 | I4 | A submitted page has every required field | R3 | The shared Zod `SafetyPageContent` schema, for create and edit (lists every missing field, including "hazards ≥ 1 or no_significant_hazards, not both" and the same for protective equipment with standard_lab_attire_only); the service writes the revision and its child rows from the parsed body in one transaction; NOT NULL and non-empty CHECKs, and the training and emergency-equipment CHECKs |
@@ -223,7 +223,7 @@ Everything is under `/api`. **Who may call:** Public = anyone; Signed-in = any s
 
 | Method | Path | Who may call | Purpose | Requirement |
 | --- | --- | --- | --- | --- |
-| GET | /instruments | Public | Search (`q`) and filters (category, room, hazard, protective_equipment, hazard_level) | US1, US2 |
+| GET | /instruments | Public | Search the published pages, the same answer for every caller (E06-D1): `InstrumentSearchQuery` with `q` (one value, trimmed, at most 200 characters, matching name, manufacturer or model in any case, `%` `_` `\` literal) and the filters `category`, `labRoomId`, `hazard`, `protectiveEquipment`, `hazardLevel`, each repeatable as a plain repeated key (`?hazardLevel=MEDIUM&hazardLevel=HIGH`; no `[]` or commas; Express 5's `simple` parser), at most 50 values each: any value within a filter, every filter and the text together (E06-D5) → `InstrumentSearchResults { items: [{ slug, name, photoId, labRoom, hazardLevel }] }`, alphabetical by name, no paging. 400 `VALIDATION_FAILED` for `q` given twice or too long, or one filter value outside its list (also beside valid ones), empty, over the cap or an unknown room | US1, US2 |
 | GET | /instruments/:slug | Public | Published page; any slug that isn't published is 404 | US3, US4 |
 | GET | /photos/:id | Public* | Photo bytes as `image/jpeg`, `Cache-Control: private, no-cache` (*I11 applies in the service; everyone else gets 404, E03-D4) | US3, US7, R1 |
 | POST | /assistant/ask | Public | One question → answer, sources or "unknown" | US5, R2 |
@@ -314,9 +314,9 @@ flowchart LR
   F --> G["Safety page shown<br/>(target: within 3 s of step 1)"]
 ```
 
-1. The student types a search term and optionally ticks filters (category, room, hazard type, protective equipment, hazard level).
-2. The web app sends one request with the term and filters.
-3. The database matches name, manufacturer and model, ignoring case, and only among published pages (I1; a deleted page no longer exists, E05-D1).
+1. The student types a search term and presses Enter or "Search", or ticks filters (category, room, hazard type, protective equipment, hazard level; several values each), which apply at once. The search lives in the page address, so Back restores it (E06-D3).
+2. The web app sends one request with the term and filters as repeated query keys (E06-D5).
+3. The database matches name, manufacturer and model, ignoring case, and only among published pages, reading only their live version (I1, E06-D1; a deleted page no longer exists, E05-D1).
 4. The results appear within 1 s (M2).
 5. The student opens a result.
 6. The page and its photo load; the whole journey is at most 3 s (M1).
@@ -347,10 +347,11 @@ flowchart TD
 ## 7. Search · photo storage · AI assistant
 
 **Search (US1, US2, NFR1).**
-- Name search is PostgreSQL `ILIKE` on name, manufacturer and model, backed by a `pg_trgm` GIN index (case-insensitive substring match).
-- Filters are `EXISTS` subqueries on `revision_hazards` and `revision_protective_equipment`, plus plain column filters for category, room and level.
-- Only published revisions are searched (I1). A deleted page's rows are gone (E05-D1), so no extra filter is needed; search must still be tested against a pending update of a live page and a deleted page (E05 leak cases).
-- With about 100 instruments, this stays far below the 1 s target. No separate search engine is needed.
+- Built in E06 as `PublishedInstrumentsQuery.search` ([E06 design](../epics/E06-search-filters/design.md)): one SQL statement, no paging, ordered by `lower(name)`, then slug.
+- Name search is PostgreSQL `ILIKE` on name, manufacturer and model (case-insensitive substring match) with a bound `%…%` pattern whose `\`, `%` and `_` are escaped (`ILIKE … ESCAPE '\'`). **No search index and no `pg_trgm`** (E06-D2, approved by the user on 2026-12-11): at about 100 rows a scan is faster than a trigram index, and the timed test measures it. Adding an index later is one migration.
+- Filters: `IN (…)` on the published revision's category, room and level, and `EXISTS … IN (…)` on `revision_hazards` and `revision_protective_equipment`, so a page is listed once even when it matches two values. Several values per filter come as repeated query keys (E06-D5). Unknown room ids are refused before searching.
+- Only published revisions are searched: the query joins a revision only through `published_revision_id` (I1, E06-D1). A deleted page's rows are gone (E05-D1), so no extra filter is needed. Integration and browser tests cover a pending or rejected new page, a pending, rejected and approved update of a live page (by text and by every filter), a deletion request and a deleted page (M3).
+- Measured on the 50-page test seed: p95 M2 about 0.1–0.4 s and M1 about 0.3–0.9 s at both widths, against 1 s and 3 s. No separate search engine is needed.
 
 **Photos (US7, NFR5).**
 - Uploads are limited to 5 MB and to JPEG or PNG, checked by reading the file's content, not trusting its stated type.
@@ -380,7 +381,7 @@ Every error response looks like this:
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | VALIDATION_FAILED | Zod validation failed; `fields` names every missing or invalid field (R3) |
+| 400 | VALIDATION_FAILED | Zod validation failed; `fields` names every missing or invalid field (R3) or query parameter (E06 search: `q`, a filter, an unknown `labRoomId`) |
 | 401 | UNAUTHENTICATED · INVALID_CREDENTIALS | No session or an expired one · wrong email or password at login (one message for both) |
 | 403 | FORBIDDEN | Wrong role, the account is not approved, the route declares no access level, or a data-changing request failed the origin check |
 | 404 | NOT_FOUND | Missing, or not visible to this caller. Unpublished content is always a 404, never a 403, so its existence is not revealed (R1) |
@@ -397,8 +398,10 @@ The error codes are a shared enum in `packages/shared`. E01 also defines 503 `SE
 | Unit | Vitest | Pure rules: Zod schemas (R3, R5), slugs, hour buckets, assistant source checks |
 | Backend integration (`auto: api`) | Vitest + Supertest + Nest app on `labsafe_test` | Every endpoint; the role matrix for each role that must be refused (NFR4); anonymous leak tests (M3); I2, I3, I7, I10 under real constraints |
 | Web component (`auto: web`) | Vitest + Testing Library + MSW | Forms, loading, empty and error states, filters |
-| End-to-end (`auto: e2e`) | Playwright against the built app on :4100 | User journeys at 375 px and desktop width; the timed M1 and M2 test |
-| Manual / on demand | Lighthouse, `pnpm eval:assistant` | M5, M6 |
+| End-to-end (`auto: e2e`) | Playwright against the built app on :4100 | User journeys at 375 px and desktop width; the timed M1 and M2 test (`search-speed.spec.ts`: 20 searches on the seed, p95 by nearest rank, fails over 1 s or 3 s, since E06); every screen at 375 px (`every-screen-375.spec.ts`, mobile project only) |
+| Manual / on demand | Lighthouse (`npx`, not a dependency, against `pnpm qa:serve`, scores in the story's `qa.md`), `pnpm eval:assistant` | M5, M6 |
+
+**The e2e seed (E06-D4).** A Playwright setup project `seed` (`e2e/tests/search-seed.setup.ts`), on which `desktop` and `mobile` depend, publishes at least 50 pages with a realistic 1600 px photo (`e2e/helpers/search-seed.ts`, fixture `e2e/fixtures/instrument-photo.jpg`) **through the running test app's HTTP API**: a fixed `@labsafe.test` contributor, approved by the setup admin, submits each page and the setup admin approves it, so every photo goes through the real re-encoding. It runs only against `TEST_BASE_URL` on :4100, never SQL, and skips when the first seeded page is already listed. The seed covers every category, room, hazard level, hazard type and protective equipment item; no seeded name contains "Rotary evaporator" or "Büchi". Integration tests do not see it (it is not in `test:db:prepare`), and the development database is never seeded.
 
 Each automated test's title starts with its story and acceptance criterion, for example `it('S02.1 AC2 refuses a non-admin with 403', …)`, so the documentation check can trace it. E01's tests keep their `TC-…` titles.
 
@@ -410,8 +413,8 @@ Each automated test's title starts with its story and acceptance criterion, for 
 | `pnpm dev` | `concurrently`: shared `tsup --watch`, Nest watch on :3000 (loads the repository-root `.env`), Vite on :5173 (proxies `/api`) |
 | `pnpm typecheck` | build `@labsafe/shared`, then `tsc --noEmit` in every package |
 | `pnpm verify` | prettier check → eslint → typecheck → unit and web tests → backend integration tests → build → docs:check |
-| `pnpm e2e` | build → reset `labsafe_test` and run migrations (`test:db:prepare`; later epics add the e2e seed here) → Playwright starts the built app on :4100 with `e2e/test-env.ts`, whose `BOOTSTRAP_ADMIN_*` values give the fresh copy one setup admin (later epics set `AI_PROVIDER=fake` in test env) |
-| `pnpm qa:serve` | build → `test:db:prepare` → start the built app on :4100 with the same test settings as e2e, print `QA server: http://localhost:4100`, keep running |
+| `pnpm e2e` | build → reset `labsafe_test` and run migrations (`test:db:prepare`) → Playwright starts the built app on :4100 with `e2e/test-env.ts`, whose `BOOTSTRAP_ADMIN_*` values give the fresh copy one setup admin → the `seed` setup project (above) → the specs at desktop and 375 px (later epics set `AI_PROVIDER=fake` in test env) |
+| `pnpm qa:serve` | build → `test:db:prepare` → start the built app on :4100 with the same test settings as e2e, run the same seed once it answers (a seed failure stops it with exit code 1), print `QA server: http://localhost:4100`, keep running |
 | `pnpm docs:check` | `node .claude/tools/docs-check.mjs` |
 
 Extra scripts: `db:migrate` and `db:seed` (development database; each run needs the user's approval) and `eval:assistant`. `pnpm verify`, `pnpm e2e` and `pnpm qa:serve` all use `labsafe_test`, so they never run at the same time. Every command that resets `labsafe_test` goes through one guard that accepts only database `labsafe_test` on port 5443 of `localhost` / `127.0.0.1`, with no query string or hash (E01 design §6).
@@ -452,7 +455,7 @@ Extra scripts: `db:migrate` and `db:seed` (development database; each run needs 
 | D6 | Password hashing with Node's built-in `scrypt` | Secure, and no native build to approve | argon2, bcrypt | 2026-10-29 |
 | D7 | One origin: Nest serves the built SPA in test and production; Vite proxies in development | No CORS, a simple cookie and CSRF setup, one deployable unit | Separate web and API hosts | 2026-10-29 |
 | D8 | React SPA with Vite, React Router, TanStack Query, Tailwind CSS and react-hook-form | Fast client navigation for M1; little to learn | Next.js (server rendering is not needed, and it is heavier to host) | 2026-10-29 |
-| D9 | Search inside PostgreSQL: `pg_trgm` for name search, full-text search for the assistant | Meets NFR1 at our scale with nothing extra to host | Meilisearch or Elasticsearch; embeddings with pgvector (not in the local `postgres:15` image) | 2026-10-29 |
+| D9 | Search inside PostgreSQL: `ILIKE` with an escaped, bound pattern and **no index** for name search (E06-D2, replacing the planned `pg_trgm` index); full-text search for the assistant (E07) | Meets NFR1 at our scale with nothing extra to host; at about 100 rows a scan beats a trigram index, which would cost an extension and a migration for nothing; the timed test proves M1 and M2 | Meilisearch or Elasticsearch; embeddings with pgvector (not in the local `postgres:15` image); a `pg_trgm` GIN index (the first choice, dropped in E06) | 2026-10-29, changed 2026-12-23 |
 | D10 | Photos re-encoded with `sharp` and stored in PostgreSQL (`bytea`) | Free hosting has no persistent disk; removes EXIF and GPS data (NFR5); small enough for Neon free | Local disk (lost on Render); S3 or R2 (another account and its secrets) | 2026-10-29 |
 | D11 | Open-weight `gpt-oss-120b` on Groq's free tier through an OpenAI-compatible API, behind `LlmProvider`, with `FakeLlmProvider` in tests | The user asked for an open-source model with tool use at no cost; one configuration change switches to OpenRouter or Ollama | Claude or OpenAI (paid, not open source); self-hosted Ollama (no free hosting can run it) | 2026-10-29 |
 | D12 | The assistant is a single-question, tool-using librarian (`search_safety_pages`, `get_safety_page`, at most 3 rounds) and its sources are verified on the server | The user chose single questions; grounded answers (US5) that can be measured (M6) | Sending all pages in the prompt; chat history | 2026-10-29 |
@@ -469,3 +472,4 @@ Extra scripts: `db:migrate` and `db:seed` (development database; each run needs 
 - **2026-11-25** (E03 `/complete-epic`): §2 `instruments` holds only entities so far. §3 `slug` is empty until the first approval and then never changes (E03-D3); each epic adds only the columns it writes (E03-D6), so `search_vector` comes with E06/E07; the shape of `emergency_equipment`; I4 says where completeness is enforced as built (the shared `SafetyPageContent` schema, the transaction from the parsed body, the CHECKs). §4: `GET` and `PUT /submissions/:id` and `GET /photos/:id` are Public at the guard and decided by the service with 404 for everyone else (E03-D4); `POST /photos` names its field and response. §7 "Photos": the format check, the E03-D8 re-encoding and the served headers. §8: when `PHOTO_TOO_LARGE` and `PHOTO_TYPE` apply, the 400 without a file, and that the body parser's 413 stays `REQUEST_REJECTED`.
 - **2026-11-26** (E04 `/complete-epic`): §2 `instruments` is a real module with the public read. §3 the diagram and tables add `reviewed_at`, `version` and the slug rules; the E04 columns and the review CHECK; I2 names the composite key as built (`instruments (id, published_revision_id)`), the published CHECK and the version check; I9 the 409 for an approved page (E04-D8) and the resubmission; I11 the published-photo check (E04-D7). §4 adds `GET /admin/submissions/:id` (E04-D4), says approve publishes the version seen (E04-D2) and what `PUT /submissions/:id` does with a rejected or approved page. §8 adds `ALREADY_REVIEWED` and `SUBMISSION_CHANGED`.
 - **2026-12-09** (E05 `/complete-epic`): hard delete instead of the planned `deleted_at` (new D16 from E05-D1): §3 drops `instruments.deleted_at`, I1 no longer filters deleted pages, §6.2 and §7 search no longer say "non-deleted". §3 adds the `deletion_requests` table (E05-D4) to the diagram and tables, `created_by` as the page's author (E05-D3), I3 as built (one open, PENDING or REJECTED, update per instrument, under the instrument lock with the partial index `instrument_revisions_one_open_update_idx` as backstop, E05-D2), new I12 (author-only suggest and request) and I13 (lock order, E05-D6). §4 adds `POST /instruments/:slug/deletion-request`, `GET /admin/deletion-requests/:id` and `POST /admin/deletion-requests/:id/reject`, describes `DELETE /admin/instruments/:slug` as the hard delete it is, and adds `kind` and `livePage` to My submissions, `liveSlug` to the preview and deletion requests to the queue. §5 notes who may suggest and request. §6.1 is the author-only, one-open-update flow. §8 replaces the never-built `PENDING_UPDATE_EXISTS` with `UPDATE_IN_PROGRESS` and adds `DELETION_ALREADY_REQUESTED`.
+- **2026-12-23** (E06 `/complete-epic`): search as built. §7 and D9: name search is `ILIKE` with an escaped, bound pattern and **no `pg_trgm` index** (E06-D2, the user's "no search index" of 2026-12-11), filters `IN (…)` and `EXISTS … IN (…)`, measured M1 and M2. §3: E06 added no migration or column, `search_vector` moves to E07, and I1 names `search`, which reads only the published revision and takes no caller (E06-D1). §4: `GET /instruments` with its real parameter names (`labRoomId`, `protectiveEquipment`, `hazardLevel`), `q` once, each filter as a repeated key (E06-D5), the response and its 400s. §6.2: Enter or "Search" runs the text, filters apply at once, the search lives in the address (E06-D3). §8: no new error code; `VALIDATION_FAILED` names query parameters too. §9: the e2e seed through the test app's API in a Playwright `seed` project and in `pnpm qa:serve` (E06-D4), the timed and every-screen tests, Lighthouse by hand. §2: the `instruments` module searches; `e2e/` holds the seed.

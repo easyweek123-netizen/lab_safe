@@ -1,11 +1,12 @@
 /**
  * `pnpm qa:serve` (E01 design §5, S01.3 AC4): runs after `pnpm build` and `pnpm test:db:prepare`.
- * Starts the built app on :4100 with the test settings, prints its address once it answers, and
- * keeps it running until Ctrl+C. Run with `tsx` from the repository root, so the relative paths in
- * `TEST_ENV` resolve against it.
+ * Starts the built app on :4100 with the test settings, seeds ≥ 50 published pages (S06.4 AC2),
+ * prints its address once ready, and keeps it running until Ctrl+C. Run with `tsx` from the
+ * repository root, so the relative paths in `TEST_ENV` resolve against it.
  */
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
+import { seedSearchPages } from './helpers/search-seed';
 import { TEST_BASE_URL, TEST_ENV } from './test-env';
 
 const HEALTH_URL = `${TEST_BASE_URL}/api/health`;
@@ -73,6 +74,15 @@ async function main(): Promise<void> {
   const deadline = Date.now() + READY_TIMEOUT_MS;
   while (state === 'starting' && !exited) {
     if (await isHealthy()) {
+      if (state !== 'starting' || exited) return;
+      try {
+        await seedSearchPages();
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        state = 'stopping';
+        child.kill('SIGTERM');
+        fail(`Search seed failed: ${detail}`);
+      }
       if (state !== 'starting' || exited) return;
       state = 'running';
       process.stdout.write(`QA server: ${TEST_BASE_URL}\n`);

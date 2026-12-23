@@ -24,11 +24,21 @@ export default defineConfig({
   },
   projects: [
     {
+      // S06.4: ≥ 50 published pages with realistic photos through the API (about 2 minutes).
+      name: 'seed',
+      testMatch: /search-seed\.setup\.ts/,
+      timeout: 180_000,
+    },
+    {
       name: 'desktop',
+      dependencies: ['seed'],
+      testIgnore: /search-seed\.setup\.ts/,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
     },
     {
       name: 'mobile',
+      dependencies: ['seed'],
+      testIgnore: /search-seed\.setup\.ts/,
       use: {
         browserName: 'chromium',
         viewport: { width: 375, height: 812 },

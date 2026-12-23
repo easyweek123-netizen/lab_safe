@@ -886,6 +886,84 @@ describe('EditSafetyPagePage', { timeout: 30_000 }, () => {
   it.each([
     ['edit', 'Save changes'],
     ['fix', 'Resubmit for review'],
+  ] as const)(
+    'S06.5 AC4 keeps focus on "Change photo" through a refused upload in the %s form',
+    async (form, button) => {
+      setUp({ submission: form === 'fix' ? rejectedSubmission : rotavapSubmission });
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      server.use(
+        http.post(PHOTOS, async () => {
+          await gate;
+          return errorResponse(415, 'PHOTO_TYPE', 'Only JPEG or PNG photos are accepted.');
+        }),
+      );
+      const { user } = form === 'fix' ? await openFixForm() : await openForm();
+      const change = screen.getByRole('button', { name: 'Change photo' });
+      const liveRegion = document.querySelector('[aria-live="polite"]');
+      expect(liveRegion).toBeEmptyDOMElement();
+
+      change.focus();
+      expect(change).toHaveFocus();
+      await user.upload(
+        screen.getByLabelText('Photo'),
+        new File([new Uint8Array(2048)], 'report.pdf.jpg', { type: 'image/jpeg' }),
+      );
+      change.focus();
+
+      expect(await screen.findByRole('status')).toHaveTextContent('Uploading photo…');
+      expect(change).toHaveFocus();
+      expect(change).toHaveAttribute('aria-disabled', 'true');
+      expect(change).not.toBeDisabled();
+
+      release();
+
+      const message = await screen.findByText('Only JPEG or PNG photos are accepted.');
+      expect(liveRegion).toContainElement(message);
+      expect(change).toHaveFocus();
+      expect(screen.getByRole('button', { name: button })).toBeEnabled();
+    },
+  );
+
+  it.each([
+    ['edit', 'Save changes'],
+    ['fix', 'Resubmit for review'],
+  ] as const)(
+    'S06.5 AC5 announces a photoId message once in the alert on the %s form, not the live region',
+    async (form, button) => {
+      setUp({
+        submission: form === 'fix' ? rejectedSubmission : rotavapSubmission,
+        respond: () =>
+          HttpResponse.json(
+            {
+              statusCode: 400,
+              code: 'VALIDATION_FAILED',
+              message: 'Validation failed',
+              fields: [{ path: 'photoId', message: 'Upload a photo' }],
+            },
+            { status: 400 },
+          ),
+      });
+      const { user } = form === 'fix' ? await openFixForm() : await openForm();
+      const liveRegion = document.querySelector('[aria-live="polite"]');
+      expect(liveRegion).toBeEmptyDOMElement();
+
+      await user.click(screen.getByRole('button', { name: button }));
+
+      const summary = await screen.findByRole('alert');
+      expect(summary).toHaveTextContent('Photo: Upload a photo');
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+      const fieldMessage = screen.getByText('Upload a photo', { selector: 'p' });
+      expect(liveRegion).toBeEmptyDOMElement();
+      expect(liveRegion).not.toContainElement(fieldMessage);
+    },
+  );
+
+  it.each([
+    ['edit', 'Save changes'],
+    ['fix', 'Resubmit for review'],
   ])('S04.4 AC4 says "try again" when the %s form fails offline', async (form, button) => {
     setUp({
       submission: form === 'fix' ? rejectedSubmission : rotavapSubmission,
