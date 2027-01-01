@@ -21,7 +21,8 @@ export default defineConfig({
     fileParallelism: false,
     globalSetup: ['test/global-setup.ts'],
     setupFiles: ['test/setup-file.ts'],
-    // Wins over any `DATABASE_URL` in the shell, so the app under test uses `labsafe_test`.
-    env: { NODE_ENV: 'test', DATABASE_URL: TEST_DATABASE_URL },
+    // Wins over any `DATABASE_URL` in the shell, so the app under test uses `labsafe_test`, and
+    // over any `AI_PROVIDER`, so no test ever calls a real model (E07 design "Testing").
+    env: { NODE_ENV: 'test', DATABASE_URL: TEST_DATABASE_URL, AI_PROVIDER: 'fake' },
   },
 });

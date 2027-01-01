@@ -709,28 +709,33 @@ export async function seedAlreadyPresent(api?: APIRequestContext): Promise<boole
   }
 }
 
+/** A fixed seed account (`@labsafe.test`) that the setup admin approves. */
+export type SeedAccount = { name: string; email: string; password: string };
+
 /**
- * Creates the seed contributor if needed (sign-up + setup-admin approve), or logs in when the
- * account already exists from a previous partial run.
+ * Creates the seed contributor `account` if needed (sign-up + setup-admin approve), or logs in
+ * when the account already exists from a previous partial run. Also used by the assistant seed.
  */
-async function seedContributorApi(): Promise<APIRequestContext> {
+export async function seedContributorApi(
+  account: SeedAccount = SEED_CONTRIBUTOR,
+): Promise<APIRequestContext> {
   const contributor = await newApiContext();
   const login = await contributor.post('/api/auth/login', {
-    data: { email: SEED_CONTRIBUTOR.email, password: SEED_CONTRIBUTOR.password },
+    data: { email: account.email, password: account.password },
   });
   if (login.ok()) {
     return contributor;
   }
 
-  const signUp = await contributor.post('/api/auth/signup', { data: { ...SEED_CONTRIBUTOR } });
-  await expectOk(signUp, `Signing up seed contributor ${SEED_CONTRIBUTOR.email}`);
+  const signUp = await contributor.post('/api/auth/signup', { data: { ...account } });
+  await expectOk(signUp, `Signing up seed contributor ${account.email}`);
   const { id } = (await signUp.json()) as { id: string };
 
   const admin = await setupAdminApi();
   try {
     await expectOk(
       await admin.post(`/api/admin/users/${id}/approve`, { data: {} }),
-      `Approving seed contributor ${SEED_CONTRIBUTOR.email}`,
+      `Approving seed contributor ${account.email}`,
     );
   } finally {
     await admin.dispose();

@@ -36,6 +36,8 @@ React · NestJS · PostgreSQL · TypeScript. Everything else is decided in the p
 | `pnpm verify` | Format check, lint, type check, unit and integration tests, build, documentation check |
 | `pnpm e2e` | Browser tests against a separate copy of the app on a fresh test database |
 | `pnpm qa:serve` | Start that copy and keep it running |
+| `pnpm qa:serve:ai` | The same copy with the real AI model, taking only the `AI_` settings from `.env`; uses the user's AI key and its limits, so only with the user's approval |
+| `pnpm eval:assistant` | The 20-question M6 check against the real AI model on its own test copy; one counted run, only with the user's approval |
 | `pnpm dev` | Run the app for development |
 | `pnpm db:up` | Start the development and test databases |
 

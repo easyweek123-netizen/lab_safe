@@ -2,6 +2,7 @@ import { createBrowserRouter, RouterProvider, type RouteObject } from 'react-rou
 import { AppShell } from './components/AppShell';
 import { RequireAccount } from './components/RequireAccount';
 import { AccountsPage } from './pages/admin-accounts/AccountsPage';
+import { AssistantPage } from './pages/assistant/AssistantPage';
 import { DeletionRequestPage } from './pages/admin-deletion-request/DeletionRequestPage';
 import { ReviewQueuePage } from './pages/admin-review/ReviewQueuePage';
 import { ReviewSubmissionPage } from './pages/admin-review-submission/ReviewSubmissionPage';
@@ -30,6 +31,8 @@ export const routes: RouteObject[] = [
       { path: 'login', element: <LoginPage /> },
       // A published safety page for anyone, with no login (S04.2).
       { path: 'instruments/:slug', element: <SafetyPagePage /> },
+      // The AI assistant for anyone, with no login (S07.1).
+      { path: 'assistant', element: <AssistantPage /> },
       {
         // The account gate (E02-D7): decides at the requested address who sees the page.
         element: <RequireAccount level="contributor" />,

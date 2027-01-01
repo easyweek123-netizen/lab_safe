@@ -1,4 +1,5 @@
 import type {
+  AssistantSource,
   InstrumentSearchQuery,
   InstrumentSearchResults,
   PublishedSafetyPage,
@@ -16,6 +17,9 @@ import { InstrumentRevision } from './instrument-revision.entity';
 import { Instrument } from './instrument.entity';
 import { likePattern } from './like-pattern';
 import { toPublishedSafetyPageResponse } from './published-safety-page.response';
+
+/** The most pages the assistant's search returns (S07.1 AC4). */
+export const SEARCH_TEXT_LIMIT = 5;
 
 /**
  * The only public read of page content (design doc I1): what an instrument's
@@ -101,6 +105,46 @@ export class PublishedInstrumentsQuery {
       .addOrderBy('instrument.slug')
       .getRawMany<InstrumentSearchRow>();
     return { items: rows.map(toInstrumentSearchResult) };
+  }
+
+  /**
+   * The assistant's search (S07.1 AC4, E07-D1, E07-D3): at most `SEARCH_TEXT_LIMIT` published
+   * pages matching any word of `text`, in one statement. Joins through `published_revision_id`
+   * with `APPROVED` only, as `search` does, and takes no caller. The document is built per
+   * query: name, manufacturer and model weigh most (A), then hazard types and PPE items as words
+   * with their notes (B), then the description, the four guideline sections and the emergency
+   * phone (C). The words are `plainto_tsquery('english', $1)` with AND turned into OR, so `text`
+   * is always bound and never parsed as query syntax; only stop words give an empty query, which
+   * matches nothing. Ranked by `ts_rank`, then name and slug.
+   */
+  async searchText(text: string): Promise<AssistantSource[]> {
+    return this.instruments.query<AssistantSource[]>(
+      `WITH words AS (
+         SELECT replace(plainto_tsquery('english', $1)::text, ' & ', ' | ')::tsquery AS query
+       )
+       SELECT instrument.slug AS slug, revision.name AS name
+       FROM instruments instrument
+       JOIN instrument_revisions revision
+         ON revision.id = instrument.published_revision_id
+        AND revision.instrument_id = instrument.id
+       CROSS JOIN words
+       CROSS JOIN LATERAL (
+         SELECT
+           setweight(to_tsvector('english', concat_ws(' ', revision.name, revision.manufacturer, revision.model)), 'A')
+           || setweight(to_tsvector('english', concat_ws(' ',
+                (SELECT string_agg(replace(hazard.hazard_type, '_', ' ') || ' ' || hazard.note, ' ')
+                   FROM revision_hazards hazard WHERE hazard.revision_id = revision.id),
+                (SELECT string_agg(concat_ws(' ', replace(ppe.equipment_item, '_', ' '), ppe.note), ' ')
+                   FROM revision_protective_equipment ppe WHERE ppe.revision_id = revision.id))), 'B')
+           || setweight(to_tsvector('english', concat_ws(' ', revision.description, revision.before_use,
+                revision.safe_operation, revision.do_not, revision.emergency, revision.emergency_phone)), 'C')
+           AS document
+       ) page
+       WHERE revision.status = 'APPROVED' AND page.document @@ words.query
+       ORDER BY ts_rank(page.document, words.query) DESC, lower(revision.name), instrument.slug
+       LIMIT ${SEARCH_TEXT_LIMIT}`,
+      [text],
+    );
   }
 
   /**

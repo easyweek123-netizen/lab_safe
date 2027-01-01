@@ -15,7 +15,7 @@ Delivery order, top to bottom. Frozen by `/epics`; changes only through `/change
 | E04 | [Review and publish](E04-review-publish/epic.md) | An admin reviews a page; approved pages become public | US3, US4, US9, US11, US12, R1 | E03 | done |
 | E05 | [Page updates and deletion](E05-updates-deletion/epic.md) | Published pages can be safely updated and removed | US8, US13, R6 | E04 | done |
 | E06 | [Search and filters](E06-search-filters/epic.md) | Students find the right page within 3 seconds | US1, US2, NFR1, NFR3, NFR2 | E04 | done |
-| E07 | [AI safety assistant](E07-ai-assistant/epic.md) | Grounded, cited answers from approved pages | US5, R2 | E04 | planned |
+| E07 | [AI safety assistant](E07-ai-assistant/epic.md) | Grounded, cited answers from approved pages | US5, R2 | E04 | done |
 | E08 | [Deployment](E08-deployment/epic.md) | A free, shareable link to the finished app; release checks | none | E05, E06, E07 | planned |
 
 ## Coverage

@@ -74,7 +74,12 @@ describe('Account menu in the header', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'LabSafe' })).toBeInTheDocument();
     expect(within(banner).queryByRole('link', { name: 'Log in' })).not.toBeInTheDocument();
     expect(within(banner).queryByRole('button', { name: 'Log out' })).not.toBeInTheDocument();
-    expect(within(banner).getAllByRole('link')).toHaveLength(1);
+    // Only the links that are not account-related: the wordmark and the assistant (S07.1 AC1).
+    expect(
+      within(banner)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['LabSafe', 'Ask the assistant']);
   });
 
   it('S02.1 AC5 shows "Log in" when "me" fails', async () => {

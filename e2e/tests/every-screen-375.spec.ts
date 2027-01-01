@@ -1,7 +1,8 @@
 /**
  * S06.5 AC7: every screen of the app at 375 px has no sideways scroll. Builds a pending page, a
  * rejected page, a published page with a pending update, and a deletion request through the API,
- * then visits each screen listed in the story. Runs only in the `mobile` project.
+ * then visits each screen listed in the story, and `/assistant` with an answer shown (S07.1 AC13).
+ * Runs only in the `mobile` project.
  */
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -13,6 +14,13 @@ import {
   signUpPending,
   type Account,
 } from '../helpers/accounts';
+import {
+  RHINE_NAME,
+  RHINE_QUESTION,
+  askQuestion,
+  openAssistantFromHeader,
+  sourceLink,
+} from '../helpers/assistant';
 import {
   apiContributor,
   approveThroughApi,
@@ -124,6 +132,13 @@ test('S06.5 AC7 every screen at 375 px has no sideways scroll', async ({ page },
     await page.goto('/this-page-does-not-exist');
     await expect(page.getByRole('heading', { name: 'Page not found', level: 1 })).toBeVisible();
     await assertNoSidewaysScroll(page, 'signed out Page not found');
+
+    // S07.1 AC13: the assistant with an answer shown.
+    await openAssistantFromHeader(page);
+    await assertNoSidewaysScroll(page, 'signed out /assistant');
+    await askQuestion(page, RHINE_QUESTION);
+    await expect(sourceLink(page, RHINE_NAME)).toBeVisible();
+    await assertNoSidewaysScroll(page, 'signed out /assistant with an answer');
 
     // —— Pending account notice ——
     await signUpPending(page, testInfo);

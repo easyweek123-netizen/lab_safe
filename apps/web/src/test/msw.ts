@@ -1,6 +1,7 @@
 import {
   AdminUser,
   AdminUserList,
+  AssistantReply,
   CATEGORIES,
   CurrentUser,
   DeletedInstrument,
@@ -529,6 +530,27 @@ export const rejectDeletionRequestDecisionFixture = ReviewDecision.parse({
   slug: null,
 });
 
+/** `POST /api/assistant/ask` (S07.1): one question in, one reply out, the same for everyone. */
+export const ASSISTANT_ASK = '*/api/assistant/ask';
+
+/** The question of S07.1 AC2, about the seeded "Hot plate stirrer Rhine". */
+export const glovesQuestion = 'Which gloves do I need for the Hot plate stirrer Rhine?';
+
+/** The 200 answer to `glovesQuestion`: it names the gloves and cites the page it read. */
+export const assistantAnswerFixture = AssistantReply.parse({
+  status: 'answered',
+  answer: 'Protective equipment: Heat-resistant gloves (handle the hot plate only with them).',
+  sources: [{ slug: 'hot-plate-stirrer-rhine', name: 'Hot plate stirrer Rhine' }],
+});
+
+/** The 200 answer to a question no published page covers (S07.1 AC3). */
+export const assistantUnknownFixture = AssistantReply.parse({ status: 'unknown' });
+
+/** `POST /api/assistant/ask` answering with `reply`. Use with `server.use(…)`. */
+export function assistantAskHandler(reply: AssistantReply) {
+  return http.post(ASSISTANT_ASK, () => HttpResponse.json(AssistantReply.parse(reply)));
+}
+
 export const handlers = [
   http.get('*/api/meta/lists', () => HttpResponse.json(metaListsFixture)),
   // By default nobody is signed in.
@@ -537,6 +559,8 @@ export const handlers = [
   http.get(MY_SUBMISSIONS, () => HttpResponse.json(MySubmissions.parse({ submissions: [] }))),
   // `/` is the search page (S06.1); by default it lists the three published pages.
   instrumentSearchHandler(searchResultsFixture),
+  // `/assistant` (S07.1): by default every question gets the "Hot plate stirrer Rhine" answer.
+  assistantAskHandler(assistantAnswerFixture),
 ];
 
 export const server = setupServer(...handlers);

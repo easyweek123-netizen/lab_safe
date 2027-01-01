@@ -66,11 +66,15 @@ export async function apiGet<T>(path: string, schema: z.ZodType<T>): Promise<T> 
 
 type SendMethod = 'POST' | 'PUT' | 'DELETE';
 
+/** Options of `apiSend`: `signal` aborts the request (S07.1 AC9: the assistant's 20 s backstop). */
+export type SendOptions = { signal?: AbortSignal };
+
 /**
  * POST, PUT or DELETE `/api` + `path`. Always sends `Content-Type: application/json`, with `{}`
  * when there is no `body` (E02 design "Cross-site requests"; a DELETE too, so it passes the
  * server's origin check, S05.3). Without a `schema` the action answers
- * 204 and nothing is read; with one, the body is validated. Errors as in `apiGet`.
+ * 204 and nothing is read; with one, the body is validated. Errors as in `apiGet`; an aborted
+ * request (`options.signal`) is a network error, status 0.
  */
 export async function apiSend(method: SendMethod, path: string): Promise<void>;
 export async function apiSend<T>(
@@ -78,17 +82,20 @@ export async function apiSend<T>(
   path: string,
   schema: z.ZodType<T>,
   body?: unknown,
+  options?: SendOptions,
 ): Promise<T>;
 export async function apiSend<T>(
   method: SendMethod,
   path: string,
   schema?: z.ZodType<T>,
   body: unknown = {},
+  options: SendOptions = {},
 ): Promise<T | undefined> {
   const res = await request(path, {
     method,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: options.signal,
   });
   await throwIfFailed(res);
   if (!schema) {

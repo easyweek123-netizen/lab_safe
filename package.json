@@ -23,6 +23,8 @@
     "test:db:prepare": "pnpm --filter @labsafe/api test:db:prepare",
     "e2e": "pnpm build && pnpm test:db:prepare && pnpm --filter @labsafe/e2e e2e",
     "qa:serve": "pnpm build && pnpm test:db:prepare && tsx e2e/qa-serve.ts",
+    "qa:serve:ai": "tsx e2e/check-real-ai.ts qa:serve:ai && pnpm build && pnpm test:db:prepare && tsx e2e/qa-serve.ts --real-ai",
+    "eval:assistant": "tsx e2e/check-real-ai.ts eval:assistant && pnpm build && pnpm test:db:prepare && tsx e2e/eval-assistant.ts",
     "docs:check": "node .claude/tools/docs-check.mjs",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm test:int && pnpm build && pnpm docs:check"
   },

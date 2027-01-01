@@ -151,6 +151,8 @@ export type ApiPageOptions = {
   protectiveEquipment?: readonly string[];
   /** The Safe operation text; default "Start the rotation before the vacuum." */
   safeOperation?: string;
+  /** The Do NOT text; default "Do not heat a closed system." */
+  doNot?: string;
   /** Manufacturer; default "Büchi". */
   manufacturer?: string | null;
   /** Model; default none. */
@@ -216,7 +218,7 @@ export function pageContent(
     standardLabAttireOnly,
     beforeUse: 'Check the glassware for cracks.',
     safeOperation: options.safeOperation ?? 'Start the rotation before the vacuum.',
-    doNot: 'Do not heat a closed system.',
+    doNot: options.doNot ?? 'Do not heat a closed system.',
     emergency: 'Stop the bath, vent the system and call for help.',
     emergencyPhone: '112',
     emergencyEquipment: { ...emergencyEquipment, EMERGENCY_STOP: { kind: 'NOT_APPLICABLE' } },
