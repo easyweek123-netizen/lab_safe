@@ -1,5 +1,5 @@
 import type { LivePage } from '@labsafe/shared';
-import { type KeyboardEvent, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useRequestDeletion } from '../../api/submissions';
 import { deletionRequestFailure } from '../../components/deletion-request-messages';
@@ -31,10 +31,11 @@ function focusOnMount(element: HTMLElement | null) {
 // state comes from `livePage.deletionRequest` only: pending shows "Deletion requested"; none or
 // rejected (with "Deletion request rejected" and the admin's note, line breaks kept) offers
 // "Request deletion" with its confirmation in place, as `DeletePageConfirmation`: the focus moves
-// to its heading, Cancel and Escape send nothing and return the focus, "Sending…" disables both
-// buttons, and a failure keeps it open with one `alert`. Once My submissions shows the request
-// pending, the `status` "Deletion of <name> was requested." takes the focus. The caller shows this
-// only to approved contributors; the server still decides.
+// to its heading, Cancel and Escape (on the document, so also after the focus left) send nothing
+// and return the focus, "Sending…" disables both buttons (Escape does nothing then), and a
+// failure keeps it open with one `alert`. Once My submissions shows the request pending, the
+// `status` "Deletion of <name> was requested." takes the focus. The caller shows this only to
+// approved contributors; the server still decides.
 export function RequestDeletionConfirmation({
   slug,
   name,
@@ -47,6 +48,7 @@ export function RequestDeletionConfirmation({
   const headingId = useId();
   const request = useRequestDeletion(slug);
   const failure = request.isError ? deletionRequestFailure(request.error) : null;
+  const busy = request.isPending;
 
   function close() {
     request.reset();
@@ -55,12 +57,24 @@ export function RequestDeletionConfirmation({
     openButton.current?.focus();
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.key === 'Escape' && !request.isPending) {
-      event.preventDefault();
-      close();
+  // Escape from anywhere while open (S05.3 B2 / S06.3 AC6); subscription only, no computed state.
+  useEffect(() => {
+    if (!open || busy) {
+      return;
     }
-  }
+    function onDocumentKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        request.reset();
+        flushSync(() => setOpen(false));
+        openButton.current?.focus();
+      }
+    }
+    document.addEventListener('keydown', onDocumentKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onDocumentKeyDown);
+    };
+  }, [open, busy, request]);
 
   function send() {
     request.mutate(undefined, {
@@ -104,7 +118,6 @@ export function RequestDeletionConfirmation({
       {open ? (
         <section
           aria-labelledby={headingId}
-          onKeyDown={handleKeyDown}
           className="w-full min-w-0 space-y-3 rounded border border-red-700 px-4 py-3"
         >
           <h3

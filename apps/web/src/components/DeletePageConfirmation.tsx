@@ -1,7 +1,8 @@
 import type { DeletedInstrument } from '@labsafe/shared';
-import { type KeyboardEvent, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Link } from 'react-router';
+import { ApiError } from '../api/client';
 import { useDeleteInstrument } from '../api/instruments';
 import { type DeleteFailure, deleteFailure } from './delete-messages';
 
@@ -14,6 +15,11 @@ interface DeletePageConfirmationProps {
   headingLevel: 2 | 3;
   /** What to do once the page is deleted; the callers go to `/admin/review` with the confirmation. */
   onDeleted: (deleted: DeletedInstrument) => void;
+  /**
+   * When given, a 404 calls this instead of the in-place `alert` with "Back to pages to review"
+   * (S06.3 search rows). Without it, behaviour is unchanged.
+   */
+  onNotFound?: () => void;
   /**
    * The `alert` of a failed delete; by default the S05.3 AC7 texts (`deleteFailure`). The
    * deletion request's page passes the S05.4 AC10 texts.
@@ -36,16 +42,19 @@ function focusOnMount(element: HTMLElement | null) {
 }
 
 // "Delete page" and its confirmation in place (S05.3 AC2, AC3, AC7), for an admin on the public
-// page and in their own live row of My submissions; the callers show it only to approved admins,
-// the server still decides. Opening moves the focus to the heading; Cancel and Escape close it,
-// send nothing and return the focus to "Delete page". While sent: "Deleting…" and both buttons
-// disabled. A failure keeps the confirmation open with one `alert` (the mutation drops its error
-// when it runs again); a 404 adds "Back to pages to review".
+// page, in their own live row of My submissions, and in a search result row (S06.3); the callers
+// show it only to approved admins, the server still decides. Opening moves the focus to the
+// heading; Cancel and Escape (on the document, so also after the focus left) close it, send
+// nothing and return the focus to "Delete page". While sent: "Deleting…" and both buttons
+// disabled; Escape does nothing then. A failure keeps the confirmation open with one `alert`
+// (the mutation drops its error when it runs again); a 404 adds "Back to pages to review"
+// unless `onNotFound` is given (search rows).
 export function DeletePageConfirmation({
   slug,
   name,
   headingLevel,
   onDeleted,
+  onNotFound,
   failureFor = deleteFailure,
 }: DeletePageConfirmationProps) {
   const [open, setOpen] = useState(false);
@@ -54,7 +63,12 @@ export function DeletePageConfirmation({
   const deletion = useDeleteInstrument(slug);
   // Still disabled after success, until the caller has left the page.
   const busy = deletion.isPending || deletion.isSuccess;
-  const failure = deletion.isError ? failureFor(deletion.error) : null;
+  const notFoundHandled =
+    onNotFound !== undefined &&
+    deletion.isError &&
+    deletion.error instanceof ApiError &&
+    deletion.error.status === 404;
+  const failure = deletion.isError && !notFoundHandled ? failureFor(deletion.error) : null;
   const Heading = headingLevel === 2 ? 'h2' : 'h3';
 
   function close() {
@@ -64,11 +78,34 @@ export function DeletePageConfirmation({
     openButton.current?.focus();
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.key === 'Escape' && !busy) {
-      event.preventDefault();
-      close();
+  // Escape from anywhere while open (S05.3 B2 / S06.3 AC6); subscription only, no computed state.
+  useEffect(() => {
+    if (!open || busy) {
+      return;
     }
+    function onDocumentKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        deletion.reset();
+        flushSync(() => setOpen(false));
+        openButton.current?.focus();
+      }
+    }
+    document.addEventListener('keydown', onDocumentKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onDocumentKeyDown);
+    };
+  }, [open, busy, deletion]);
+
+  function confirm() {
+    deletion.mutate(undefined, {
+      onSuccess: (deleted) => onDeleted(deleted),
+      onError: (error) => {
+        if (onNotFound !== undefined && error instanceof ApiError && error.status === 404) {
+          onNotFound();
+        }
+      },
+    });
   }
 
   if (!open) {
@@ -87,7 +124,6 @@ export function DeletePageConfirmation({
   return (
     <section
       aria-labelledby={headingId}
-      onKeyDown={handleKeyDown}
       className="w-full min-w-0 space-y-3 rounded border border-red-700 px-4 py-3"
     >
       <Heading
@@ -119,12 +155,7 @@ export function DeletePageConfirmation({
         </div>
       )}
       <div className="flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={() => deletion.mutate(undefined, { onSuccess: (deleted) => onDeleted(deleted) })}
-          disabled={busy}
-          className={DELETE_BUTTON_CLASS}
-        >
+        <button type="button" onClick={confirm} disabled={busy} className={DELETE_BUTTON_CLASS}>
           {deletion.isPending ? 'Deleting…' : 'Delete page'}
         </button>
         <button type="button" onClick={close} disabled={busy} className={CANCEL_BUTTON_CLASS}>

@@ -552,6 +552,39 @@ describe('My submissions on /contribute', () => {
       expect(calls).toEqual([]);
     });
 
+    it('S06.3 AC6 Escape closes after the focus left the confirmation, sends nothing and returns the focus', async () => {
+      const calls = requestHandlers(created);
+      const { user } = renderApp(PAGE);
+
+      const { live } = await openConfirmation(user);
+      const headerLink = screen.getByRole('link', { name: 'LabSafe' });
+      headerLink.focus();
+      expect(headerLink).toHaveFocus();
+      await user.keyboard('{Escape}');
+
+      expect(within(live).queryByRole('region', { name: HEADING })).toBeNull();
+      expect(within(live).getByRole('button', { name: 'Request deletion' })).toHaveFocus();
+      expect(calls).toEqual([]);
+    });
+
+    it('S06.3 AC6 Escape while Sending… does nothing', async () => {
+      const calls = requestHandlers(async () => {
+        await delay(100);
+        return created();
+      });
+      const { user } = renderApp(PAGE);
+
+      const { live, confirmation } = await openConfirmation(user);
+      await user.click(within(confirmation).getByRole('button', { name: 'Request deletion' }));
+      expect(within(confirmation).getByRole('button', { name: 'Sending…' })).toBeDisabled();
+      await user.keyboard('{Escape}');
+
+      expect(within(live).getByRole('region', { name: HEADING })).toBeInTheDocument();
+      expect(within(confirmation).getByRole('button', { name: 'Sending…' })).toBeDisabled();
+      expect(await within(live).findByText('Deletion requested')).toBeInTheDocument();
+      expect(calls).toEqual([{ slug: 'rotary-evaporator', contentType: 'application/json' }]);
+    });
+
     it('S05.4 AC1 shows "Sending…" with both buttons disabled, then "Deletion requested" and the status', async () => {
       const calls = requestHandlers(async () => {
         await delay(50);

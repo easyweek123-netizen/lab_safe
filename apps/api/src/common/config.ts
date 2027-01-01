@@ -23,6 +23,15 @@ const BOOTSTRAP_ADMIN_SETTINGS = [
   'BOOTSTRAP_ADMIN_NAME',
 ] as const;
 
+/** The real model's defaults (S07.4 AC1): `gpt-oss-120b` on Groq. */
+const DEFAULT_AI_BASE_URL = 'https://api.groq.com/openai/v1';
+const DEFAULT_AI_MODEL = 'openai/gpt-oss-120b';
+
+/** A setting with more than spaces in it. The refinements also run on unparsed values. */
+function hasText(value: unknown): boolean {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
 /** The account `BootstrapAdminService` creates when no admin exists. */
 export interface BootstrapAdmin {
   email: string;
@@ -58,6 +67,34 @@ const ConfigSchema = z
     BOOTSTRAP_ADMIN_EMAIL: Email.optional(),
     BOOTSTRAP_ADMIN_PASSWORD: SignUpRequest.shape.password.optional(),
     BOOTSTRAP_ADMIN_NAME: SignUpRequest.shape.name.optional(),
+    // The assistant's model (E07 design "API layer"): the stand-in `fake` or the real model
+    // behind an OpenAI-compatible API (S07.4). Production refuses `fake`.
+    AI_PROVIDER: z
+      .enum(['fake', 'openai-compatible'], { error: 'must be fake or openai-compatible' })
+      .default('fake'),
+    // The OpenAI-compatible server, without `/chat/completions` (S07.4 AC1).
+    AI_BASE_URL: z
+      .url({ protocol: /^https?$/, error: 'must be an http or https URL' })
+      .default(DEFAULT_AI_BASE_URL),
+    // Required for `openai-compatible`; empty counts as unset. Never in a message or a log.
+    AI_API_KEY: z
+      .string()
+      .optional()
+      .transform((key) => (key === undefined || key.trim() === '' ? undefined : key)),
+    AI_MODEL: z.string().trim().min(1, { error: 'must not be empty' }).default(DEFAULT_AI_MODEL),
+    // Questions sent to the model per UTC hour, site-wide (S07.3, design doc I10).
+    AI_HOURLY_LIMIT: z.coerce
+      .number({ error: 'must be a whole number of at least 1' })
+      .int({ error: 'must be a whole number of at least 1' })
+      .min(1, { error: 'must be a whole number of at least 1' })
+      .default(100),
+    // The deadline of one question, every model call included (S07.3, E07-D5).
+    AI_TIMEOUT_MS: z.coerce
+      .number({ error: 'must be a whole number from 100 to 60000' })
+      .int({ error: 'must be a whole number from 100 to 60000' })
+      .min(100, { error: 'must be a whole number from 100 to 60000' })
+      .max(60_000, { error: 'must be a whole number from 100 to 60000' })
+      .default(15_000),
   })
   .superRefine(
     (config, ctx) => {
@@ -72,6 +109,25 @@ const ConfigSchema = z
       }
     },
     // Also runs when another setting is bad, so one line names every problem.
+    { when: () => true },
+  )
+  .superRefine(
+    (config, ctx) => {
+      if (config.AI_PROVIDER === 'openai-compatible' && !hasText(config.AI_API_KEY)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['AI_API_KEY'],
+          message: 'is required when AI_PROVIDER is openai-compatible',
+        });
+      }
+      if (config.NODE_ENV === 'production' && config.AI_PROVIDER === 'fake') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['AI_PROVIDER'],
+          message: 'must be openai-compatible when NODE_ENV is production',
+        });
+      }
+    },
     { when: () => true },
   )
   .transform(

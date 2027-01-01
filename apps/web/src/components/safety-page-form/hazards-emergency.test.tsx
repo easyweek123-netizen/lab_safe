@@ -159,10 +159,26 @@ describe('Hazards and protection, and Emergency info sections', () => {
       expect(label).toHaveTextContent(pictogram.label);
       const image = label?.querySelector('img');
       expect(image).toHaveAttribute('src', GHS_SYMBOLS[pictogram.value]);
-      // The symbol is decorative: the label's words name it.
-      expect(image).toHaveAttribute('alt', '');
+      expect(image).toHaveAttribute('alt', pictogram.label);
     });
     expect(new Set(Object.values(GHS_SYMBOLS)).size).toBe(HAZARD_PICTOGRAMS.length);
+  });
+
+  it('S06.5 AC3 names each pictogram image and keeps the checkbox accessible name as the label once', () => {
+    renderForm();
+
+    const group = within(screen.getByRole('group', { name: 'GHS pictograms (optional)' }));
+    HAZARD_PICTOGRAMS.forEach((pictogram) => {
+      const box = group.getByRole('checkbox', { name: pictogram.label });
+      expect(box).toHaveAccessibleName(pictogram.label);
+      const label = box.closest('label');
+      const image = label?.querySelector('img');
+      expect(image).toHaveAttribute('alt', pictogram.label);
+      const printed = label?.querySelector('span[aria-hidden="true"]');
+      expect(printed).toHaveTextContent(pictogram.label);
+      // The name is not doubled: accessible name is exactly the label, not "label label".
+      expect(box).not.toHaveAccessibleName(`${pictogram.label} ${pictogram.label}`);
+    });
   });
 
   it('S03.1 AC3 shows a required "How does this hazard arise?" note for each ticked hazard', async () => {

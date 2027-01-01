@@ -29,6 +29,8 @@ export const ErrorCode = z.enum([
   'UPDATE_IN_PROGRESS',
   // S05.4: request deletion of a page that already has a pending deletion request.
   'DELETION_ALREADY_REQUESTED',
+  // S07.3: the assistant's hourly limit is reached, or the AI service failed or timed out.
+  'ASSISTANT_BUSY',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 

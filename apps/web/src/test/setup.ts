@@ -9,7 +9,21 @@ import { server } from './msw';
 // its own, so a multipart upload (S03.1 photos) reaches MSW as real multipart bytes.
 const NodeFormData = (await new Response(new URLSearchParams('probe=1')).formData())
   .constructor as typeof FormData;
-Object.assign(globalThis, { FormData: NodeFormData, File: NodeFile, Blob: NodeBlob });
+const JsdomFormData = globalThis.FormData;
+
+// React builds `new FormData(form, submitter)` when a submit handler navigates at once (React
+// Router updates in a transition, S06.1 search), and Node's class can't read a jsdom form, so the
+// form's text fields are copied over from jsdom's.
+class TestFormData extends NodeFormData {
+  constructor(form?: HTMLFormElement, submitter?: HTMLElement | null) {
+    super();
+    if (!form) return;
+    for (const [name, value] of new JsdomFormData(form, submitter)) {
+      if (typeof value === 'string') this.append(name, value);
+    }
+  }
+}
+Object.assign(globalThis, { FormData: TestFormData, File: NodeFile, Blob: NodeBlob });
 
 // Every request goes to the MSW handlers of src/test/msw.ts; an unhandled request fails the test.
 beforeAll(() => {

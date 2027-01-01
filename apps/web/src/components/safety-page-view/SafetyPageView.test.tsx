@@ -139,7 +139,7 @@ describe('SafetyPageView', () => {
     ).toBeInTheDocument();
   });
 
-  it('S04.1 AC5 shows each GHS pictogram as a decorative symbol with its name', () => {
+  it('S04.1 AC5 shows each GHS pictogram with its named symbol and its printed name', () => {
     render(<SafetyPageView page={fullPage} headingLevel={2} />);
 
     const pictograms = region('GHS pictograms');
@@ -150,9 +150,48 @@ describe('SafetyPageView', () => {
     ]);
     const symbols = items.map((item) => item.querySelector('img'));
     expect(symbols[0]).toHaveAttribute('src', GHS_SYMBOLS.FLAMMABLE);
-    expect(symbols[0]).toHaveAttribute('alt', '');
+    expect(symbols[0]).toHaveAttribute('alt', 'Flammable');
     expect(symbols[1]).toHaveAttribute('src', GHS_SYMBOLS.HARMFUL_IRRITANT);
-    expect(symbols[1]).toHaveAttribute('alt', '');
+    expect(symbols[1]).toHaveAttribute('alt', 'Harmful/irritant (exclamation mark)');
+  });
+
+  it('S06.5 AC3 names each GHS pictogram image and hides the printed name from the accessibility tree', () => {
+    render(<SafetyPageView page={fullPage} headingLevel={2} />);
+
+    const pictograms = region('GHS pictograms');
+    expect(within(pictograms).getByRole('img', { name: 'Flammable' })).toHaveAttribute(
+      'src',
+      GHS_SYMBOLS.FLAMMABLE,
+    );
+    expect(
+      within(pictograms).getByRole('img', { name: 'Harmful/irritant (exclamation mark)' }),
+    ).toHaveAttribute('src', GHS_SYMBOLS.HARMFUL_IRRITANT);
+    // Exactly one accessible name each (the image); the printed copy is aria-hidden.
+    expect(within(pictograms).getAllByRole('img', { name: 'Flammable' })).toHaveLength(1);
+    expect(
+      within(pictograms).getAllByRole('img', { name: 'Harmful/irritant (exclamation mark)' }),
+    ).toHaveLength(1);
+    const printed = within(pictograms)
+      .getAllByText(/Flammable|Harmful/)
+      .filter((el) => el.tagName === 'SPAN');
+    expect(printed).toHaveLength(2);
+    for (const label of printed) {
+      expect(label).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
+  it('S06.5 AC3 shows hazard levels and hazards as words, never by colour alone', () => {
+    render(<SafetyPageView page={fullPage} headingLevel={2} />);
+
+    const glance = region('At a glance');
+    expect(within(glance).getByText('Hazard level: Medium')).toBeInTheDocument();
+    const hazardNames = within(glance).getByRole('list', { name: 'Hazards' });
+    expect(
+      within(hazardNames)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Hot surface / heat', 'Vacuum / implosion']);
+    expect(within(region('Hazards')).getByText('Hot surface / heat')).toBeInTheDocument();
   });
 
   it('S04.1 AC5 shows "No significant hazards" and "No PPE beyond standard lab attire" when chosen', () => {

@@ -28,4 +28,6 @@ export const TEST_ENV = {
   BOOTSTRAP_ADMIN_EMAIL: TEST_ADMIN.email,
   BOOTSTRAP_ADMIN_PASSWORD: TEST_ADMIN.password,
   BOOTSTRAP_ADMIN_NAME: TEST_ADMIN.name,
+  // The stand-in model: the browser tests never call a real one (E07 design "Testing").
+  AI_PROVIDER: 'fake',
 } as const;

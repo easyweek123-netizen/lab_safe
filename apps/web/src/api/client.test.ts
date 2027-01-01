@@ -1,5 +1,5 @@
 import { CurrentUser, Photo } from '@labsafe/shared';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { approvedUser, photoFixture, server, uploadedFile } from '../test/msw';
 import { ApiError, apiSend, apiSendForm } from './client';
@@ -106,6 +106,29 @@ describe('apiSend', () => {
 
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 200 });
+  });
+
+  it('S07.1 AC9 raises ApiError with status 0 when its abort signal fires before the reply', async () => {
+    server.use(
+      http.post(URL_PATTERN, async () => {
+        await delay('infinite');
+        return HttpResponse.json(approvedUser);
+      }),
+    );
+    const controller = new AbortController();
+
+    const pending = apiSend(
+      'POST',
+      '/things',
+      CurrentUser,
+      {},
+      { signal: controller.signal },
+    ).catch((e: unknown) => e);
+    controller.abort();
+    const error = await pending;
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 0 });
   });
 });
 

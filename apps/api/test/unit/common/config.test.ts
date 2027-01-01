@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../../../src/common/config';
 
 const DATABASE_URL = 'postgres://labsafe:labsafe@localhost:5442/labsafe';
+const AI_API_KEY = 'gsk_config-test-key-0123456789';
+/** Production refuses the stand-in model (S07.4 AC1), so its tests name the real one. */
+const REAL_MODEL = { AI_PROVIDER: 'openai-compatible', AI_API_KEY } as const;
 
 function configErrorOf(env: NodeJS.ProcessEnv): ConfigError {
   try {
@@ -54,6 +57,11 @@ describe('loadConfig', () => {
       PORT: 3000,
       DATABASE_URL,
       COOKIE_SECURE: false,
+      AI_PROVIDER: 'fake',
+      AI_BASE_URL: 'https://api.groq.com/openai/v1',
+      AI_MODEL: 'openai/gpt-oss-120b',
+      AI_HOURLY_LIMIT: 100,
+      AI_TIMEOUT_MS: 15_000,
     });
     expect(config.WEB_DIST_DIR).toBeUndefined();
   });
@@ -61,7 +69,17 @@ describe('loadConfig', () => {
   it('TC-7.3 coerces PORT from text and keeps only known settings', () => {
     const config = loadConfig({ DATABASE_URL, PORT: '4100', NODE_ENV: 'test', HOME: '/x' });
 
-    expect(config).toEqual({ NODE_ENV: 'test', PORT: 4100, DATABASE_URL, COOKIE_SECURE: false });
+    expect(config).toEqual({
+      NODE_ENV: 'test',
+      PORT: 4100,
+      DATABASE_URL,
+      COOKIE_SECURE: false,
+      AI_PROVIDER: 'fake',
+      AI_BASE_URL: 'https://api.groq.com/openai/v1',
+      AI_MODEL: 'openai/gpt-oss-120b',
+      AI_HOURLY_LIMIT: 100,
+      AI_TIMEOUT_MS: 15_000,
+    });
   });
 });
 
@@ -71,12 +89,13 @@ describe('loadConfig COOKIE_SECURE', () => {
     ['test', false],
     ['production', true],
   ] as const)('S02.1 AC14 defaults COOKIE_SECURE for NODE_ENV=%s to %s', (NODE_ENV, expected) => {
-    expect(loadConfig({ DATABASE_URL, NODE_ENV }).COOKIE_SECURE).toBe(expected);
+    expect(loadConfig({ DATABASE_URL, NODE_ENV, ...REAL_MODEL }).COOKIE_SECURE).toBe(expected);
   });
 
   it('S02.1 AC14 lets COOKIE_SECURE override the default in both directions', () => {
     expect(
-      loadConfig({ DATABASE_URL, NODE_ENV: 'production', COOKIE_SECURE: 'false' }).COOKIE_SECURE,
+      loadConfig({ DATABASE_URL, NODE_ENV: 'production', COOKIE_SECURE: 'false', ...REAL_MODEL })
+        .COOKIE_SECURE,
     ).toBe(false);
     expect(
       loadConfig({ DATABASE_URL, NODE_ENV: 'development', COOKIE_SECURE: 'true' }).COOKIE_SECURE,
@@ -88,6 +107,165 @@ describe('loadConfig COOKIE_SECURE', () => {
 
     expect(error.message).toBe('Invalid configuration: COOKIE_SECURE: must be true or false');
   });
+});
+
+describe('loadConfig AI_PROVIDER', () => {
+  it('S07.1 AC2 defaults AI_PROVIDER to the stand-in model, fake', () => {
+    expect(loadConfig({ DATABASE_URL }).AI_PROVIDER).toBe('fake');
+    expect(loadConfig({ DATABASE_URL, AI_PROVIDER: 'fake' }).AI_PROVIDER).toBe('fake');
+  });
+
+  it.each(['openai', 'FAKE', ''])('S07.1 AC2 refuses AI_PROVIDER=%j', (AI_PROVIDER) => {
+    const error = configErrorOf({ DATABASE_URL, AI_PROVIDER });
+
+    expect(error.message).toBe(
+      'Invalid configuration: AI_PROVIDER: must be fake or openai-compatible',
+    );
+  });
+});
+
+describe('loadConfig the real model (AI_BASE_URL, AI_API_KEY, AI_MODEL)', () => {
+  it('S07.4 AC1 uses the stand-in model and the Groq defaults when no AI setting is set', () => {
+    const config = loadConfig({ DATABASE_URL });
+
+    expect(config.AI_PROVIDER).toBe('fake');
+    expect(config.AI_BASE_URL).toBe('https://api.groq.com/openai/v1');
+    expect(config.AI_MODEL).toBe('openai/gpt-oss-120b');
+    expect(config.AI_API_KEY).toBeUndefined();
+  });
+
+  it('S07.4 AC1 reads openai-compatible with its key, base URL and model', () => {
+    const config = loadConfig({
+      DATABASE_URL,
+      ...REAL_MODEL,
+      AI_BASE_URL: 'http://localhost:11434/v1',
+      AI_MODEL: 'llama3.1',
+    });
+
+    expect(config).toMatchObject({
+      AI_PROVIDER: 'openai-compatible',
+      AI_API_KEY,
+      AI_BASE_URL: 'http://localhost:11434/v1',
+      AI_MODEL: 'llama3.1',
+    });
+  });
+
+  it.each([
+    ['unset', {}],
+    ['empty', { AI_API_KEY: '' }],
+    ['only spaces', { AI_API_KEY: '   ' }],
+  ])(
+    'S07.4 AC1 refuses openai-compatible with the key %s in one line naming AI_API_KEY',
+    (_case, key) => {
+      const error = configErrorOf({ DATABASE_URL, AI_PROVIDER: 'openai-compatible', ...key });
+
+      expect(error.message).toBe(
+        'Invalid configuration: AI_API_KEY: is required when AI_PROVIDER is openai-compatible',
+      );
+      expect(error.message).not.toContain('\n');
+    },
+  );
+
+  it('S07.4 AC1 never prints the key, even next to other bad settings', () => {
+    const error = configErrorOf({
+      ...REAL_MODEL,
+      AI_BASE_URL: 'not a url',
+      NODE_ENV: 'staging',
+    });
+
+    expect(error.message).toContain('DATABASE_URL: is required');
+    expect(error.message).toContain('AI_BASE_URL: must be an http or https URL');
+    expect(error.message).not.toContain(AI_API_KEY);
+  });
+
+  it.each([undefined, 'fake'])(
+    'S07.4 AC1 refuses AI_PROVIDER=%j when NODE_ENV=production, naming AI_PROVIDER',
+    (AI_PROVIDER) => {
+      const env: NodeJS.ProcessEnv = { DATABASE_URL, NODE_ENV: 'production' };
+      if (AI_PROVIDER !== undefined) env['AI_PROVIDER'] = AI_PROVIDER;
+
+      const error = configErrorOf(env);
+
+      expect(error.message).toBe(
+        'Invalid configuration: AI_PROVIDER: must be openai-compatible when NODE_ENV is production',
+      );
+    },
+  );
+
+  it('S07.4 AC1 starts production with the real model and its key', () => {
+    expect(loadConfig({ DATABASE_URL, NODE_ENV: 'production', ...REAL_MODEL }).AI_PROVIDER).toBe(
+      'openai-compatible',
+    );
+  });
+
+  it.each(['not a url', 'ftp://llm.example.test/v1', 'file:///etc/passwd', ''])(
+    'S07.4 AC1 refuses AI_BASE_URL=%j',
+    (AI_BASE_URL) => {
+      const error = configErrorOf({ DATABASE_URL, AI_BASE_URL });
+
+      expect(error.message).toBe(
+        'Invalid configuration: AI_BASE_URL: must be an http or https URL',
+      );
+    },
+  );
+
+  it.each(['', '   '])('S07.4 AC1 refuses AI_MODEL=%j', (AI_MODEL) => {
+    const error = configErrorOf({ DATABASE_URL, AI_MODEL });
+
+    expect(error.message).toBe('Invalid configuration: AI_MODEL: must not be empty');
+  });
+});
+
+describe('loadConfig AI_HOURLY_LIMIT', () => {
+  it('S07.3 AC3 defaults AI_HOURLY_LIMIT to 100', () => {
+    expect(loadConfig({ DATABASE_URL }).AI_HOURLY_LIMIT).toBe(100);
+  });
+
+  it.each([
+    ['1', 1],
+    ['2', 2],
+    ['250', 250],
+  ])('S07.3 AC3 reads AI_HOURLY_LIMIT=%j as %d', (AI_HOURLY_LIMIT, expected) => {
+    expect(loadConfig({ DATABASE_URL, AI_HOURLY_LIMIT }).AI_HOURLY_LIMIT).toBe(expected);
+  });
+
+  it.each(['0', '-1', '2.5', 'abc', '', '1e999'])(
+    'S07.3 AC3 refuses AI_HOURLY_LIMIT=%j in one line naming it',
+    (AI_HOURLY_LIMIT) => {
+      const error = configErrorOf({ DATABASE_URL, AI_HOURLY_LIMIT });
+
+      expect(error.message).toBe(
+        'Invalid configuration: AI_HOURLY_LIMIT: must be a whole number of at least 1',
+      );
+      expect(error.message).not.toContain('\n');
+    },
+  );
+});
+
+describe('loadConfig AI_TIMEOUT_MS', () => {
+  it('S07.3 AC6 defaults AI_TIMEOUT_MS to 15000', () => {
+    expect(loadConfig({ DATABASE_URL }).AI_TIMEOUT_MS).toBe(15_000);
+  });
+
+  it.each([
+    ['100', 100],
+    ['200', 200],
+    ['60000', 60_000],
+  ])('S07.3 AC6 reads AI_TIMEOUT_MS=%j as %d', (AI_TIMEOUT_MS, expected) => {
+    expect(loadConfig({ DATABASE_URL, AI_TIMEOUT_MS }).AI_TIMEOUT_MS).toBe(expected);
+  });
+
+  it.each(['99', '60001', '0', '-1', '150.5', 'abc', '', '1e999'])(
+    'S07.3 AC6 refuses AI_TIMEOUT_MS=%j in one line naming it',
+    (AI_TIMEOUT_MS) => {
+      const error = configErrorOf({ DATABASE_URL, AI_TIMEOUT_MS });
+
+      expect(error.message).toBe(
+        'Invalid configuration: AI_TIMEOUT_MS: must be a whole number from 100 to 60000',
+      );
+      expect(error.message).not.toContain('\n');
+    },
+  );
 });
 
 describe('loadConfig WEB_DIST_DIR', () => {

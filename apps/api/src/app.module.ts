@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { APP_CONFIG, type AppConfig } from './common/config';
 import { RequestOriginGuard } from './common/request-origin.guard';
 import { dataSourceOptions } from './db/data-source';
+import { AssistantModule } from './modules/assistant/assistant.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { InstrumentsModule } from './modules/instruments/instruments.module';
@@ -26,6 +27,7 @@ export class AppModule {
           ...dataSourceOptions(config.DATABASE_URL),
           autoLoadEntities: true,
         }),
+        AssistantModule,
         AuthModule,
         HealthModule,
         InstrumentsModule,

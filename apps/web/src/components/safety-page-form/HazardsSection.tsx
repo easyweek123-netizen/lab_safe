@@ -98,12 +98,12 @@ export function HazardsSection() {
                   <>
                     <img
                       src={GHS_SYMBOLS[pictogram.value]}
-                      alt=""
+                      alt={pictogram.label}
                       width={48}
                       height={48}
                       className="size-12 shrink-0"
                     />
-                    <span>{pictogram.label}</span>
+                    <span aria-hidden="true">{pictogram.label}</span>
                   </>
                 }
                 checked={field.value.includes(pictogram.value)}
